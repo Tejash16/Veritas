@@ -2,20 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 
-// Components
 import Header from './components/Common/Header.jsx';
 import AuditDashboard from './components/Dashboard/AuditDashboard.jsx';
 import ErrorBoundary from './components/Common/ErrorBoundary.jsx';
 import LoadingSpinner from './components/Common/LoadingSpinner.jsx';
-
-// Enhanced Components
 import InteractiveValidation from './components/Validation/InteractiveValidation.jsx';
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
-
-// Services
 import { authService } from './services/auth';
-
-// Styles
+import LoginForm from './components/Common/LoginForm.jsx';
 import './App.css';
 
 function App() {
@@ -92,18 +86,6 @@ function App() {
         <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
           <div className="bg-white py-8 px-4 shadow-xl sm:rounded-lg sm:px-10">
             <LoginForm onLogin={handleLogin} loading={loading} />
-            
-            {/* Demo Credentials */}
-            {/* <div className="mt-6 p-4 bg-blue-50 rounded-md">
-              <p className="text-sm font-medium text-blue-900 mb-2">Demo Credentials:</p>
-              <div className="text-sm text-blue-800 space-y-1">
-                <p><strong>Username:</strong> demo</p>
-                <p><strong>Password:</strong> demo123</p>
-                <p className="text-xs text-blue-600 mt-2">
-                  Or use admin/admin123 for administrator access
-                </p>
-              </div>
-            </div> */}
           </div>
         </div>
         <Toaster position="top-right" />
@@ -131,20 +113,20 @@ function App() {
           <Toaster 
             position="top-right" 
             toastOptions={{
-              duration: 4000,
+              duration: 3000,
               style: {
                 background: '#363636',
                 color: '#fff',
               },
               success: {
-                duration: 3000,
+                duration: 2000,
                 iconTheme: {
                   primary: '#4ade80',
                   secondary: '#fff',
                 },
               },
               error: {
-                duration: 5000,
+                duration: 4000,
                 iconTheme: {
                   primary: '#ef4444',
                   secondary: '#fff',
@@ -158,88 +140,5 @@ function App() {
   );
 }
 
-// Enhanced Login Form Component
-const LoginForm = ({ onLogin, loading }) => {
-  const [credentials, setCredentials] = useState({ username: '', password: '' });
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      await onLogin(credentials);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const fillDemoCredentials = () => {
-    setCredentials({ username: 'demo', password: 'demo123' });
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      <div>
-        <label htmlFor="username" className="block text-sm font-medium text-gray-700">
-          Username
-        </label>
-        <div className="mt-1">
-          <input
-            id="username"
-            name="username"
-            type="text"
-            required
-            className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-            value={credentials.username}
-            onChange={(e) => setCredentials({ ...credentials, username: e.target.value })}
-            placeholder="Enter your username"
-          />
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-          Password
-        </label>
-        <div className="mt-1">
-          <input
-            id="password"
-            name="password"
-            type="password"
-            required
-            className="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-            value={credentials.password}
-            onChange={(e) => setCredentials({ ...credentials, password: e.target.value })}
-            placeholder="Enter your password"
-          />
-        </div>
-      </div>
-
-      {/* <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={fillDemoCredentials}
-          className="text-sm text-blue-600 hover:text-blue-500"
-        >
-          Use demo credentials
-        </button>
-      </div> */}
-
-      <div>
-        <button
-          type="submit"
-          disabled={submitting || loading}
-          className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {submitting ? (
-            <LoadingSpinner size="sm" text="Signing in..." />
-          ) : (
-            'Sign in'
-          )}
-        </button>
-      </div>
-    </form>
-  );
-};
 
 export default App;
