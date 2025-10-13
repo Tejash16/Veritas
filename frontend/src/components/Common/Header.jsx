@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, User, Home, Upload, BarChart3 } from 'lucide-react';
+import { LogOut, User, Home, BarChart3 } from 'lucide-react';
 
 const Header = ({ user, onLogout }) => {
   const navigate = useNavigate();
@@ -28,16 +28,15 @@ const Header = ({ user, onLogout }) => {
               {navigationItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname.startsWith(item.path);
-                
+
                 return (
                   <button
                     key={item.path}
                     onClick={() => navigate(item.path)}
-                    className={`flex items-center space-x-1 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                      isActive
+                    className={`flex items-center space-x-1 px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive
                         ? 'text-blue-600 bg-blue-50'
                         : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
+                      }`}
                   >
                     <Icon className="h-4 w-4" />
                     <span>{item.label}</span>
@@ -54,9 +53,9 @@ const Header = ({ user, onLogout }) => {
                 <div className="flex items-center space-x-2 text-sm">
                   <User className="h-4 w-4 text-gray-400" />
                   <span className="text-gray-700">{user.username}</span>
-                  <span className="text-xs text-gray-500">({user.role})</span>
+                  {/* <span className="text-xs text-gray-500">({user.role})</span> */}
                 </div>
-                
+
                 <button
                   onClick={onLogout}
                   className="flex items-center space-x-1 px-3 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50 rounded-md transition-colors"

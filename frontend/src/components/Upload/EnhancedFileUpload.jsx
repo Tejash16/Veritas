@@ -1,8 +1,8 @@
 import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Upload, CheckCircle, X, FileText, Table, Brain, 
+import {
+  Upload, CheckCircle, X, FileText, Table, Brain,
   ArrowRight, Zap, Users
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,95 +12,119 @@ import LoadingSpinner from '../Common/LoadingSpinner';
 
 const EnhancedFileUpload = () => {
   const navigate = useNavigate();
-  
-  // Core state
+
+  // Core state (server side)
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [processing, setProcessing] = useState(false);
 
-  // File upload handling
+  // NEW: local staging before hitting backend
+  const [staged, setStaged] = useState({ pdf: null, excel: null });
+
+  // Compute presence from staged files
+  const hasPDF = !!staged.pdf;
+  const hasExcel = !!staged.excel;
+
+  // File pick handling (stage locally, do NOT call backend here)
   const onDrop = useCallback(async (acceptedFiles) => {
     if (acceptedFiles.length === 0) return;
 
-    // Validate file types
-    const pdfFiles = acceptedFiles.filter(file => file.type === 'application/pdf');
-    const excelFiles = acceptedFiles.filter(file => 
-      file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-      file.type === 'application/vnd.ms-excel'
-    );
+    const next = { ...staged };
 
-    if (pdfFiles.length !== 1) {
-      toast.error('Please upload exactly one PDF file');
-      return;
+    for (const f of acceptedFiles) {
+      const name = (f.name || '').toLowerCase();
+      const type = (f.type || '').toLowerCase();
+      const ext = name.split('.').pop();
+
+      const isPDF = type === 'application/pdf' || ext === 'pdf';
+      const isExcel =
+        type.startsWith('application/vnd.ms-excel') ||
+        type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+        ['xls', 'xlsx', 'xlsm'].includes(ext);
+
+      if (isPDF) {
+        if (next.pdf) { toast.error('Only one PDF can be uploaded.'); continue; }
+        next.pdf = f;
+      } else if (isExcel) {
+        if (next.excel) { toast.error('Only one Excel file can be uploaded.'); continue; }
+        next.excel = f;
+      } else {
+        toast.error(`Unsupported file: ${f.name}`);
+      }
     }
 
-    if (excelFiles.length !== 1) {
-      toast.error('Please upload exactly one Excel file');
-      return;
-    }
+    setStaged(next);
+  }, [staged]);
 
-    await uploadFiles(acceptedFiles);
-  }, []);
-
+  // Keep this helper for server upload (used once when starting)
   const uploadFiles = async (files) => {
     setUploading(true);
-    // console.log('[Upload] Starting enhanced upload...');
-
     try {
       const formData = new FormData();
-      files.forEach(file => {
-        formData.append('files', file);
-      });
+      files.forEach(file => formData.append('files', file));
+      if (sessionId) formData.append('session_id', sessionId); // keep same session if exists
 
       const response = await apiService.uploadDocuments(formData);
-      // console.log('[Upload] Upload completed:', response);
 
-      setUploadedFiles(response.documents);
-      setSessionId(response.session_id);
-      
-
+      setUploadedFiles(prev => {
+        const existingIds = new Set(prev.map(d => d.id));
+        const incoming = (response.documents || []).filter(d => !existingIds.has(d.id));
+        return [...prev, ...incoming];
+      });
+      setSessionId(response.session_id || sessionId);
+      return response.session_id || sessionId;
     } catch (error) {
-      // console.error('[Upload] Upload failed:', error);
-      toast.error('Upload failed: ' + error.message);
+      const msg = error?.response?.data?.detail || error.message || 'Upload failed';
+      toast.error('Upload failed: ' + msg);
+      throw error;
     } finally {
       setUploading(false);
     }
   };
 
   const startComprehensiveProcessing = async () => {
-    if (!sessionId) {
-      toast.error('No session found. Please upload files first.');
+    if (!hasPDF || !hasExcel) {
+      toast.error('Please upload both a PDF and an Excel file.');
       return;
     }
 
     setProcessing(true);
-
     try {
-      // console.log('[Processing] Starting comprehensive processing...');
-      
-      // Step 1: Process documents for extraction
-      const processingResponse = await apiService.processDocuments(sessionId);
-      // console.log('[Processing] Document processing completed:', processingResponse);
+      // Send BOTH staged files together in one request (single session)
+      const sid = await uploadFiles([staged.pdf, staged.excel]);
 
+      // Trigger processing with that session
+      await apiService.processDocuments(sid);
 
-      // Step 2: Navigate directly to validation (skip mapping)
-      // console.log('[Processing] Navigating to direct validation...');
-      navigate(`/validation/${sessionId}`);
-
+      // Navigate to validation
+      navigate(`/validation/${sid}`);
     } catch (error) {
-      // console.error('[Processing] Processing failed:', error);
-      toast.error('Processing failed: ' + error.message);
+      const msg = error?.response?.data?.detail || error.message || 'Processing failed';
+      toast.error('Processing failed: ' + msg);
     } finally {
       setProcessing(false);
     }
   };
 
+  // Remove staged or server files
   const removeFile = (fileId) => {
-    setUploadedFiles(prev => prev.filter(file => file.id !== fileId));
-    if (uploadedFiles.length <= 1) {
-      setSessionId(null);
+    // For locally staged items we use synthetic ids: 'staged-pdf' / 'staged-excel'
+    if (fileId === 'staged-pdf') {
+      setStaged(prev => ({ ...prev, pdf: null }));
+      return;
     }
+    if (fileId === 'staged-excel') {
+      setStaged(prev => ({ ...prev, excel: null }));
+      return;
+    }
+
+    // If ever showing server docs (after upload), allow clearing UI state
+    setUploadedFiles(prev => {
+      const next = prev.filter(file => file.id !== fileId);
+      if (next.length === 0) setSessionId(null);
+      return next;
+    });
   };
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -110,8 +134,16 @@ const EnhancedFileUpload = () => {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
       'application/vnd.ms-excel': ['.xls']
     },
-    disabled: uploading || processing || uploadedFiles.length > 0
+    disabled: uploading || processing || (hasPDF && hasExcel)
   });
+
+  // Build a list to render (prefer staged before server docs)
+  const stagedList = [
+    staged.pdf && { id: 'staged-pdf', filename: staged.pdf.name, file_size: staged.pdf.size, document_type: 'pdf' },
+    staged.excel && { id: 'staged-excel', filename: staged.excel.name, file_size: staged.excel.size, document_type: 'excel' },
+  ].filter(Boolean);
+
+  const showList = (stagedList.length > 0) ? stagedList : uploadedFiles;
 
   return (
     <>
@@ -137,7 +169,7 @@ const EnhancedFileUpload = () => {
             </div>
           </div>
           <p className="text-lg text-gray-600 max-w-3xl mx-auto">
-            Advanced enterprise presentation validation with <strong>100% coverage</strong> - 
+            Advanced enterprise presentation validation with <strong>100% coverage</strong> -
             validate ALL extracted values directly without mapping bottlenecks
           </p>
         </div>
@@ -145,26 +177,27 @@ const EnhancedFileUpload = () => {
         {/* Upload Zone - Larger */}
         <div
           {...getRootProps()}
-          className={`relative border-2 border-dashed rounded-xl p-16 text-center cursor-pointer transition-all duration-300 ${
-            isDragActive
-              ? 'border-blue-500 bg-blue-50 scale-102'
-              : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-          } ${uploading || processing || uploadedFiles.length > 0 ? 'pointer-events-none opacity-50' : ''}`}
+          className={`relative border-2 border-dashed rounded-xl p-16 text-center cursor-pointer transition-all duration-300 ${isDragActive
+            ? 'border-blue-500 bg-blue-50 scale-102'
+            : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
+            } ${(uploading || processing || (hasPDF && hasExcel)) ? 'pointer-events-none opacity-50' : ''}`}
         >
           <input {...getInputProps()} />
           {uploading ? (
             <LoadingSpinner size="xl" text="Uploading files..." />
-          ) : uploadedFiles.length > 0 ? (
+          ) : showList.length > 0 ? (
             <div className="space-y-6">
               <div className="flex justify-center">
                 <CheckCircle className="h-16 w-16 text-green-500" />
               </div>
               <div>
                 <p className="text-2xl font-medium text-gray-900">
-                  Files uploaded successfully
+                  {hasPDF && hasExcel ? 'Files uploaded successfully' : 'File selected'}
                 </p>
                 <p className="text-lg text-gray-500 mt-3">
-                  Click "Clear All" below to upload different files
+                  {hasPDF && hasExcel
+                    ? 'Click "Start" to continue or "Clear All" to pick different files'
+                    : 'Add the remaining PDF/Excel to continue'}
                 </p>
               </div>
             </div>
@@ -193,23 +226,22 @@ const EnhancedFileUpload = () => {
         </div>
 
         {/* Enhanced Uploaded Files List */}
-        {uploadedFiles.length > 0 && (
+        {showList.length > 0 && (
           <div className="bg-white shadow-lg rounded-xl overflow-hidden">
             <div className="bg-gradient-to-r from-blue-500 to-green-600 px-6 py-4">
               <h3 className="text-lg font-semibold text-white">
-                Uploaded Files ({uploadedFiles.length})
+                Uploaded Files ({showList.length})
               </h3>
             </div>
-            
+
             <div className="p-6 space-y-4">
-              {uploadedFiles.map((file) => (
+              {showList.map((file) => (
                 <div key={file.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 hover:border-gray-300 transition-colors">
                   <div className="flex items-center space-x-4">
-                    <div className={`p-3 rounded-lg ${
-                      file.document_type === 'pdf' 
-                        ? 'bg-red-100 text-red-600' 
-                        : 'bg-green-100 text-green-600'
-                    }`}>
+                    <div className={`p-3 rounded-lg ${file.document_type === 'pdf'
+                      ? 'bg-red-100 text-red-600'
+                      : 'bg-green-100 text-green-600'
+                      }`}>
                       {file.document_type === 'pdf' ? (
                         <FileText className="h-8 w-8" />
                       ) : (
@@ -219,7 +251,7 @@ const EnhancedFileUpload = () => {
                     <div>
                       <p className="text-sm font-medium text-gray-900">{file.filename}</p>
                       <p className="text-xs text-gray-500">
-                        {(file.file_size / 1024 / 1024).toFixed(2)} MB • {file.document_type.toUpperCase()}
+                        {(((file.file_size ?? 0) / 1024 / 1024).toFixed(2))} MB • {file.document_type.toUpperCase()}
                       </p>
                       <div className="flex items-center mt-1">
                         <div className="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
@@ -227,7 +259,7 @@ const EnhancedFileUpload = () => {
                       </div>
                     </div>
                   </div>
-                  
+
                   <div className="flex items-center space-x-2">
                     <CheckCircle className="h-6 w-6 text-green-500" />
                     <button
@@ -245,10 +277,11 @@ const EnhancedFileUpload = () => {
         )}
 
         {/* Enhanced Action Buttons */}
-        {uploadedFiles.length > 0 && (
+        {(hasPDF || hasExcel) && (
           <div className="flex justify-center space-x-4">
             <button
               onClick={() => {
+                setStaged({ pdf: null, excel: null });
                 setUploadedFiles([]);
                 setSessionId(null);
               }}
@@ -257,10 +290,10 @@ const EnhancedFileUpload = () => {
             >
               Clear All
             </button>
-            
+
             <button
               onClick={startComprehensiveProcessing}
-              disabled={processing || uploading}
+              disabled={processing || uploading || !hasPDF || !hasExcel}
               className="px-8 py-3 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-green-600 hover:from-blue-700 hover:to-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center transition-all transform hover:scale-105"
             >
               Start Direct Validation Analysis

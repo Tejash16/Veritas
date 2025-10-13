@@ -21,19 +21,6 @@ class AuthService {
       throw new Error('Token validation failed');
     }
   }
-
-  logout() {
-    localStorage.removeItem('veritas_token');
-    window.location.href = '/';
-  }
-
-  isAuthenticated() {
-    return !!localStorage.getItem('veritas_token');
-  }
-
-  getToken() {
-    return localStorage.getItem('veritas_token');
-  }
 }
 
 export const authService = new AuthService();

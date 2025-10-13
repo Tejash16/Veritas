@@ -1,12 +1,11 @@
 import axios from 'axios';
 
-const API_BASE_URL = '/api';
+const API_BASE_URL = 'http://localhost:8008/api';
 
 class EnhancedApiService {
   constructor() {
     this.client = axios.create({
       baseURL: API_BASE_URL,
-      timeout: 1000000,
     });
 
     // Request interceptor
@@ -77,34 +76,9 @@ class EnhancedApiService {
     return response;
   }
 
-  async processDocumentsComprehensive(sessionId) {
-    const response = await this.client.post(`/process/comprehensive/${sessionId}`);
-    return response;
-  }
-
   // Direct Validation Operations
   async getValidationData(sessionId) {
     const response = await this.client.get(`/validation/data/${sessionId}`);
-    return response;
-  }
-
-  async updatePdfValue(sessionId, valueData) {
-    const response = await this.client.post(`/validation/update-pdf-value/${sessionId}`, valueData);
-    return response;
-  }
-
-  async updateExcelValue(sessionId, valueData) {
-    const response = await this.client.post(`/validation/update-excel-value/${sessionId}`, valueData);
-    return response;
-  }
-
-  async startDirectAudit(sessionId) {
-    const response = await this.client.post(`/validation/start-direct-audit/${sessionId}`);
-    return response;
-  }
-
-  async getValidationStatus(sessionId) {
-    const response = await this.client.get(`/validation/status/${sessionId}`);
     return response;
   }
 
