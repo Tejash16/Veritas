@@ -38,7 +38,7 @@ UPLOAD_DIR = settings.UPLOAD_DIR
 DATABASE_URL = settings.DATABASE_URL
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = settings.ALGORITHM
-ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
+ACCESS_TOKEN_EXPIRE_MINUTES = 1440
 
 # Create upload directory
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -58,6 +58,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     to_encode = data.copy()
 
     now = datetime.now(timezone.utc)  # aware UTC
+    print("now:", now)
     expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
 
     to_encode.update({
