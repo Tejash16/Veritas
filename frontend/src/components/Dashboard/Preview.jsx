@@ -333,18 +333,55 @@ const Preview = ({ preview, sessionId }) => {
               <label className="block text-xs font-medium text-gray-700 mb-1">
                 PDF Page
               </label>
-              <select
-                value={pageFilter}
-                onChange={(e) => setPageFilter(e.target.value)}
-                className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-              >
-                <option value="all">All Pages</option>
-                {uniquePages.map(page => (
-                  <option key={page} value={page}>
-                    Page {page}
-                  </option>
-                ))}
-              </select>
+
+              {uniquePages.length > 8 ? (
+                // Chip scroller when there are many pages
+                <div
+                  className="flex items-center gap-2 overflow-x-auto whitespace-nowrap px-1 py-1.5 border border-gray-300 rounded-md bg-white"
+                  role="tablist"
+                  aria-label="PDF Page Filter"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPageFilter('all')}
+                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${pageFilter === 'all'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
+                      }`}
+                  >
+                    All
+                  </button>
+
+                  {uniquePages.map((page) => (
+                    <button
+                      key={page}
+                      type="button"
+                      onClick={() => setPageFilter(page)}
+                      className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${pageFilter === page
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
+                        }`}
+                      aria-pressed={pageFilter === page}
+                    >
+                      Page {page}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                // Regular select for small counts
+                <select
+                  value={pageFilter}
+                  onChange={(e) => setPageFilter(e.target.value)}
+                  className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                >
+                  <option value="all">All Pages</option>
+                  {uniquePages.map((page) => (
+                    <option key={page} value={page}>
+                      Page {page}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 

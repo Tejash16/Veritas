@@ -30,8 +30,15 @@ function App() {
         setIsAuthenticated(true);
       }
     } catch (error) {
-      // console.error('Auth check failed:', error);
-      localStorage.removeItem('veritas_token');
+      const msg = String(error.message || '').toLowerCase();
+      if (error.status === 401 && (msg.includes('expired') || msg.includes('invalid'))) {
+        localStorage.removeItem('veritas_token');
+        setIsAuthenticated(false);
+        setUser(null);
+      } else {
+        // Keep the user signed in; maybe show a toast and retry later
+        // toast.error('Temporary auth check issue. Retrying soon...');
+      }
     } finally {
       setLoading(false);
     }
@@ -98,7 +105,7 @@ function App() {
       <Router>
         <div className="min-h-screen bg-gray-50">
           <Header user={user} onLogout={handleLogout} />
-          
+
           <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
             <Routes>
               <Route path="/" element={<Navigate to="/upload" replace />} />
@@ -108,10 +115,10 @@ function App() {
               <Route path="/audit/:sessionId" element={<AuditDashboard />} />
               <Route path="*" element={<Navigate to="/upload" replace />} />
             </Routes>
-          </main> 
-          
-          <Toaster 
-            position="top-right" 
+          </main>
+
+          <Toaster
+            position="top-right"
             toastOptions={{
               duration: 3000,
               style: {

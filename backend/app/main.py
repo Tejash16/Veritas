@@ -7,7 +7,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import os
 import uuid
 import shutil
@@ -54,14 +54,18 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return hash_password(plain_password) == hashed_password
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    
-    to_encode.update({"exp": expire})
+
+    now = datetime.now(timezone.utc)  # aware UTC
+    expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+
+    to_encode.update({
+        "exp": expire,  # PyJWT accepts aware datetimes and converts to timestamp
+        "iat": now,
+        "nbf": now,
+    })
+
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
@@ -95,7 +99,7 @@ class Document(Base):
     document_type = Column(String, nullable=False)
     session_id = Column(String, index=True)
     user_id = Column(String, index=True)
-    upload_date = Column(DateTime, default=datetime.utcnow)
+    upload_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     processing_status = Column(String, default="uploaded")
     extracted_data = Column(JSON, nullable=True, default=None)
     comprehensive_analysis = Column(JSON, nullable=True, default=None)  # For comprehensive extraction
@@ -116,7 +120,7 @@ class EnhancedUploadSession(Base):
     validated_excel_values = Column(JSON, nullable=True, default=None)
     total_files = Column(Integer, default=0)
     total_size = Column(Integer, default=0)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     status = Column(String, default="active")
     # New fields for comprehensive tracking
     comprehensive_statistics = Column(JSON, nullable=True, default=None)
@@ -131,7 +135,7 @@ class User(Base):
     email = Column(String, unique=True, index=True)
     hashed_password = Column(String, nullable=False)
     role = Column(String, default="analyst")
-    created_date = Column(DateTime, default=datetime.utcnow)
+    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     last_login = Column(DateTime, nullable=True)
 
 class DirectAuditSession(Base):
@@ -144,7 +148,7 @@ class DirectAuditSession(Base):
     validated_pdf_values = Column(JSON, nullable=True)
     validated_excel_values = Column(JSON, nullable=True)
     audit_results = Column(JSON, nullable=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     status = Column(String, default="pending")
     completion_date = Column(DateTime, nullable=True)
     # New field for comprehensive audit metadata
@@ -288,7 +292,7 @@ async def health_check():
             "max_cols_per_sheet": settings.max_cols_per_sheet,
             "excel_values_limit": settings.MAX_EXCEL_VALUES_IN_RESPONSE
         },
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
 app.include_router(excel_router, prefix="/api/excel", tags=["excel"])
@@ -304,7 +308,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
         logger.warning(f"Failed login attempt for user: {request.username}")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     
-    user.last_login = datetime.utcnow()
+    user.last_login = datetime.now(timezone.utc)
     db.commit()
     
     access_token = create_access_token(
@@ -459,7 +463,7 @@ async def process_documents_comprehensive(
     db: Session = Depends(get_db)
 ):
     """COMPREHENSIVE document processing with no artificial limits"""
-    start_time = datetime.utcnow()
+    start_time = datetime.now(timezone.utc)
     logger.info(f"Starting COMPREHENSIVE processing for session: {session_id}")
     
     session = db.query(EnhancedUploadSession).filter(
@@ -495,7 +499,7 @@ async def process_documents_comprehensive(
         
         pdf_doc.comprehensive_analysis = pdf_analysis
         pdf_doc.processing_status = "processed"
-        pdf_doc.processed_date = datetime.utcnow()
+        pdf_doc.processed_date = datetime.now(timezone.utc)
         
         # Process ALL Excel files with COMPREHENSIVE extraction (NO LIMITS)
         all_excel_values = []
@@ -519,25 +523,13 @@ async def process_documents_comprehensive(
                 
                 excel_doc.comprehensive_analysis = excel_analysis
                 excel_doc.processing_status = "processed"
-                excel_doc.processed_date = datetime.utcnow()
+                excel_doc.processed_date = datetime.now(timezone.utc)
                 
                 excel_analyses[excel_doc.file_id] = excel_analysis
                 total_excel_values = excel_analysis.get("potential_sources", [])
                 all_excel_values = total_excel_values
                 
-                # Collect ALL Excel values for validation (NO LIMITS)
-                # potential_sources = excel_analysis.get("potential_sources", [])
-                # file_values_count = len(potential_sources)
-                
-                # for source in potential_sources:
-                #     source["source_file"] = excel_doc.filename
-                #     source["file_id"] = excel_doc.file_id
-                #     all_excel_values.append(source)
-                
-                # comprehensive_statistics["files_processed"] += 1
-                # comprehensive_statistics["total_excel_values_extracted"] += file_values_count
-                
-                # logger.info(f"COMPREHENSIVE extraction from {excel_doc.filename}: {file_values_count} values")
+                # (unchanged commented code)
                 
             except Exception as excel_error:
                 logger.error(f"Error processing Excel file {excel_doc.filename}: {excel_error}")
@@ -547,7 +539,7 @@ async def process_documents_comprehensive(
                 continue
         
         # Calculate processing performance
-        end_time = datetime.utcnow()
+        end_time = datetime.now(timezone.utc)
         processing_duration = (end_time - start_time).total_seconds()
         
         comprehensive_statistics.update({
@@ -563,7 +555,7 @@ async def process_documents_comprehensive(
             "excel_analyses": excel_analyses,
             "all_pdf_values": pdf_analysis.get('all_extracted_values', []),
             "all_excel_values": all_excel_values,  # ALL VALUES - NO LIMITS
-            "extraction_timestamp": datetime.utcnow().isoformat(),
+            "extraction_timestamp": datetime.now(timezone.utc).isoformat(),
             "approach": "comprehensive_no_limits",
             "comprehensive_statistics": comprehensive_statistics
         }
@@ -823,7 +815,7 @@ async def update_pdf_value(
                 # Mark as user modified
                 value["user_modified"] = True
                 value["modified_by"] = current_user.username
-                value["modification_timestamp"] = datetime.utcnow().isoformat()
+                value["modification_timestamp"] = datetime.now(timezone.utc).isoformat()
                 
                 pdf_values[i] = value
                 break
@@ -887,7 +879,7 @@ async def update_excel_value(
                 # Mark as user modified
                 value["user_modified"] = True
                 value["modified_by"] = current_user.username
-                value["modification_timestamp"] = datetime.utcnow().isoformat()
+                value["modification_timestamp"] = datetime.now(timezone.utc).isoformat()
                 
                 excel_values[i] = value
                 break
@@ -962,7 +954,7 @@ async def start_direct_audit(
             "extraction_approach": "comprehensive_no_limits",
             "coverage_percentage": 100.0,
             "initiated_by": current_user.username,
-            "start_timestamp": datetime.utcnow().isoformat()
+            "start_timestamp": datetime.now(timezone.utc).isoformat()
         }
         
         audit_session.comprehensive_audit_metadata = audit_metadata
@@ -977,7 +969,7 @@ async def start_direct_audit(
         audit_session.status = "running"
         db.commit()
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         # print(pdf_values)
         
         # Use enhanced Gemini service for comprehensive direct audit
@@ -985,7 +977,7 @@ async def start_direct_audit(
             pdf_json_data=pdf_values
         )
         
-        end_time = datetime.utcnow()
+        end_time = datetime.now(timezone.utc)
         audit_duration = (end_time - start_time).total_seconds()
         
         # Enhanced audit results with comprehensive metadata
@@ -1009,7 +1001,7 @@ async def start_direct_audit(
         # Save results
         audit_session.audit_results = enhanced_audit_results
         audit_session.status = "completed"
-        audit_session.completion_date = datetime.utcnow()
+        audit_session.completion_date = datetime.now(timezone.utc)
         audit_session.comprehensive_audit_metadata.update({
             "completion_timestamp": end_time.isoformat(),
             "audit_duration_seconds": audit_duration

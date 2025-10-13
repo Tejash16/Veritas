@@ -32,19 +32,32 @@ class EnhancedApiService {
     // Response interceptor
     this.client.interceptors.response.use(
       (response) => {
-        // console.log(`[API] Response:`, response.data);
+        // Always return the actual payload
         return response.data;
       },
       (error) => {
-        // console.error('[API] Response error:', error);
+        // Network / CORS / aborted requests won't have response
+        const { response, config } = error || {};
+        const status = response?.status;
+        const data = response?.data;
 
-        if (error.response?.status === 401) {
-          // localStorage.removeItem('veritas_token');
-          // window.location.href = '/';
-        }
+        // Prefer backend-provided detail/message; fall back to generic error
+        const message =
+          data?.detail ||
+          data?.message ||
+          error.message ||
+          'An error occurred';
 
-        const message = error.response?.data?.detail || error.message || 'An error occurred';
-        throw new Error(message);
+        // Build a richer error so callers can decide what to do
+        const enriched = Object.assign(new Error(message), {
+          status,        // e.g., 401, 403, 500, undefined for network errors
+          data,          // the server payload (useful for field errors, etc.)
+          url: config?.url,
+          method: config?.method,
+          isAxiosError: true,
+        });
+
+        throw enriched;
       }
     );
   }
