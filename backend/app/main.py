@@ -348,43 +348,25 @@ async def upload_documents_enhanced(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Enhanced document upload with comprehensive validation"""
+    """Upload documents into a single UPLOAD_DIR without deleting previous files."""
     logger.info(f"Comprehensive upload started by user: {current_user.username}")
 
-    # Cleanup
-    try:
-        if os.path.exists(UPLOAD_DIR):
-            for filename in os.listdir(UPLOAD_DIR):
-                file_path = os.path.join(UPLOAD_DIR, filename)
-                try:
-                    if os.path.isfile(file_path) or os.path.islink(file_path):
-                        os.unlink(file_path)
-                    elif os.path.isdir(file_path):
-                        shutil.rmtree(file_path)
-                except Exception as e:
-                    logger.warning(f"Failed to delete {file_path}: {e}")
-        else:
-            os.makedirs(UPLOAD_DIR, exist_ok=True)
-        logger.info("Previous files successfully removed from upload directory.")
-    except Exception as e:
-        logger.error(f"Error cleaning upload directory: {e}")
-        raise HTTPException(status_code=500, detail="Failed to clean upload directory")
+    # Make sure the upload dir exists (no-op if it already does)
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-    
     # Validate files
     pdf_files = [f for f in files if f.content_type == "application/pdf"]
     excel_files = [f for f in files if f.content_type in [
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.ms-excel"
     ]]
-    
+
     if len(pdf_files) != 1:
         raise HTTPException(status_code=400, detail="Exactly one PDF required")
-    
     if len(excel_files) == 0:
         raise HTTPException(status_code=400, detail="At least one Excel file required")
-    
-    # Create enhanced session
+
+    # Create session (no per-session folder)
     session_id = str(uuid.uuid4())
     upload_session = EnhancedUploadSession(
         session_id=session_id,
@@ -392,23 +374,30 @@ async def upload_documents_enhanced(
         total_files=len(files)
     )
     db.add(upload_session)
-    
-    # Save files with enhanced metadata
-    uploaded_documents = []
+
+    uploaded_documents: List[Dict[str, Any]] = []
     total_size = 0
-    
+
     for file in files:
         file_id = str(uuid.uuid4())
         file_extension = os.path.splitext(file.filename)[1]
         unique_filename = f"{file_id}{file_extension}"
         file_path = os.path.join(UPLOAD_DIR, unique_filename)
-        
+
+        # Extra guard: in the extremely rare case of a collision, regenerate the name
+        while os.path.exists(file_path):
+            file_id = str(uuid.uuid4())
+            unique_filename = f"{file_id}{file_extension}"
+            file_path = os.path.join(UPLOAD_DIR, unique_filename)
+
+        # Save the file (previous uploads remain untouched)
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        
+
         file_size = os.path.getsize(file_path)
         total_size += file_size
-        
+
+        # Persist document metadata
         document = Document(
             file_id=file_id,
             filename=file.filename,
@@ -421,7 +410,7 @@ async def upload_documents_enhanced(
             processing_status="uploaded"
         )
         db.add(document)
-        
+
         uploaded_documents.append({
             "id": document.file_id,
             "filename": document.filename,
@@ -430,21 +419,21 @@ async def upload_documents_enhanced(
             "document_type": document.document_type,
             "processing_status": document.processing_status
         })
-        
-        # Update session with document IDs
+
+        # Update session pointers
         if document.document_type == "pdf":
             upload_session.pdf_document_id = file_id
         else:
             excel_ids = upload_session.excel_document_ids or []
             excel_ids.append(file_id)
             upload_session.excel_document_ids = excel_ids
-    
+
     upload_session.total_size = total_size
     upload_session.status = "completed"
     db.commit()
-    
-    logger.info(f"Comprehensive upload completed: {len(uploaded_documents)} files, session: {session_id}")
-    
+
+    logger.info(f"Upload completed: {len(uploaded_documents)} files, session: {session_id}")
+
     return {
         "session_id": session_id,
         "documents": uploaded_documents,
@@ -453,7 +442,7 @@ async def upload_documents_enhanced(
         "uploaded_by": current_user.username,
         "approach": "comprehensive_direct_validation",
         "extraction_mode": "comprehensive_no_limits",
-        "message": f"Successfully uploaded {len(uploaded_documents)} files for comprehensive analysis"
+        "message": f"Successfully uploaded {len(uploaded_documents)} files for comprehensive analysis (no previous files deleted)."
     }
 
 # ENHANCED Document Processing with Comprehensive Extraction
