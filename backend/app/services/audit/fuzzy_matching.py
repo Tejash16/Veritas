@@ -43,7 +43,7 @@ class FuzzyMatchService:
         fuzzy_results = []
         
         for pdf_value in pdf_batch:
-            pdf_val_str = str(pdf_value.get('value', ''))
+            pdf_val_str = str(pdf_value.get('normalized_value', ''))
             pdf_context = pdf_value.get('business_context', {}).get('semantic_meaning', '')
             pdf_category = pdf_value.get('business_context', {}).get('business_category', '')
             

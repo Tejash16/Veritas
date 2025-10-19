@@ -105,6 +105,7 @@ class PdfAnalysisService:
             - Normalized coordinates [x1, y1, x2, y2] on 0–1 scale
             - Data type classification
             - Only include data points that provide measurable business insight
+            - If value is like 20%, normalize to 0.20, do not innclude % sign in value and normalized value
 
             Return ONLY valid JSON in this exact format:
             {{
@@ -344,7 +345,7 @@ class PdfAnalysisService:
 if __name__ == "__main__":
     async def main():
         pd = PdfAnalysisService()
-        result = await pd.extract_comprehensive_pdf_data('/Users/himanshusharma/Downloads/ABHI IR Q1FY26 v12.pdf')
+        result = await pd.extract_comprehensive_pdf_data('/Users/himanshusharma/Downloads/Pdf.pdf')
         # result = await pd.extract_comprehensive_pdf_data('/Users/himanshusharma/Personal_Code/sample data/Main Presentation - 1 page.pdf')
         with open('result.json', 'w', encoding='utf-8') as f:
             json.dump(result, f, ensure_ascii=False, indent=4)
