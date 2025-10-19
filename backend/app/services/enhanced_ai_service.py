@@ -52,7 +52,7 @@ class EnhancedGeminiService:
         try:
             pd = PdfAnalysisService()
             result = await pd.extract_comprehensive_pdf_data(pdf_path)
-            
+    
             return result
             
         except Exception as e:
@@ -105,7 +105,7 @@ class EnhancedGeminiService:
             batch_results = await self._process_vector_audit_batch(batch, batch_num + 1, total_batches)
             all_results.extend(batch_results)
 
-            await asyncio.sleep(1)  # rate limiting
+            await asyncio.sleep(0.1)  # rate limiting
 
         return {
             "summary": self._calculate_vector_audit_summary(all_results),
@@ -234,17 +234,10 @@ class EnhancedGeminiService:
     2. For calculated values, set the validation_status as matched and show the calculation in audit_reasoning
     3. Return ONLY valid JSON, no other text
 """
-        
-        # with open('prompt.txt','w',encoding='utf-8') as f:
-        #     f.write(prompt)
-        #     f.write("====================================")
 
         try:
             response = self.model.generate_content(prompt)
             result = await self._parse_gemini_json_response_robust(response.text, f"vector_audit_batch_{batch_num}")
-            # with open('result.txt','w',encoding='utf-8') as f:
-            #     f.write(str(result))
-            #     f.write("====================================")
             
             batch_results = result.get("batch_results", [])
 
@@ -369,18 +362,18 @@ enhanced_gemini_service = EnhancedGeminiService()
 # if __name__ == "__main__":
 #     enhanced_gemini_service = EnhancedGeminiService()
 #     async def main():
-#         # result_pdf = await enhanced_gemini_service.extract_comprehensive_pdf_data('/Users/himanshusharma/Downloads/ABHI IR Q1FY26 v12.pdf')
-#         # with open('result.json', 'w', encoding='utf-8') as f:
-#         #     json.dump(result_pdf, f, ensure_ascii=False, indent=4)
+#         result_pdf = await enhanced_gemini_service.extract_comprehensive_pdf_data('/Users/himanshusharma/Downloads/ABHI IR Q1FY26 v12.pdf')
+#         with open('result.json', 'w', encoding='utf-8') as f:
+#             json.dump(result_pdf, f, ensure_ascii=False, indent=4)
         
-#         # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Downloads/investor deck working_Q1 FY26.xlsx')
-#         # print(result)
-#         # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Personal_Code/sample data/Slide 1.xlsx')
-#         # print(result)
+        # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Downloads/investor deck working_Q1 FY26.xlsx')
+        # print(result)
+        # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Personal_Code/sample data/Slide 1.xlsx')
+        # print(result)
 
-#         with open('/Users/himanshusharma/Personal_Code/veritas-dev/result.json', 'r', encoding='utf-8') as f:
-#             pdf_data = json.load(f)
-#         result = await enhanced_gemini_service.run_direct_comprehensive_audit(pdf_data,faiss_index_path='/Users/himanshusharma/Personal_Code/veritas-dev/faiss_db/faiss_index.index')
-#         with open('result_complete.json', 'w', encoding='utf-8') as f:
-#             json.dump(result, f, ensure_ascii=False, indent=4)
-#     asyncio.run(main())
+    #     with open('/Users/himanshusharma/Personal_Code/new/veritas/result.json', 'r', encoding='utf-8') as f:
+    #         pdf_data = json.load(f)
+    #     result = await enhanced_gemini_service.run_direct_comprehensive_audit(pdf_data)
+    #     with open('result_complete.json', 'w', encoding='utf-8') as f:
+    #         json.dump(result, f, ensure_ascii=False, indent=4)
+    # asyncio.run(main())
