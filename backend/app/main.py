@@ -241,7 +241,7 @@ app = FastAPI(
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=["http://localhost:3000", "http://34.93.126.49:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -444,6 +444,8 @@ async def upload_documents_enhanced(
         "extraction_mode": "comprehensive_no_limits",
         "message": f"Successfully uploaded {len(uploaded_documents)} files for comprehensive analysis (no previous files deleted)."
     }
+
+
 
 # ENHANCED Document Processing with Comprehensive Extraction
 @app.post("/api/process/comprehensive/{session_id}")
