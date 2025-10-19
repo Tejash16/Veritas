@@ -412,24 +412,152 @@ class ExcelAuditSystem:
 
         return headers if headers else ['Unknown_Row']
 
+    # @staticmethod
+    # def _get_col_hierarchy_from_data(cell_data, table, col_num):
+    #     headers = []
+    #     col_idx = col_num - 1  # Convert to 0-index
+
+    #     # Step 1: Check if "Column Labels" appears above this column
+    #     found_column_labels_row = None
+    #     for row_idx in range(table['min_row'] - 1, table['max_row']):
+    #         if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
+    #             val = cell_data[row_idx][col_idx]['value']
+    #             if isinstance(val, str) and "column label" in val.lower():
+    #                 found_column_labels_row = row_idx
+    #                 break
+
+    #     # Step 2: If found, take the text immediately below as column headers
+    #     if found_column_labels_row is not None:
+    #         header_row_idx = found_column_labels_row + 1
+    #         if header_row_idx < len(cell_data) and col_idx < len(cell_data[header_row_idx]):
+    #             val = cell_data[header_row_idx][col_idx]['value']
+    #             if isinstance(val, str) and val.strip() and not ExcelAuditSystem._is_numeric_value_static(val):
+    #                 headers.append(val.strip())
+
+    #     # Step 3: Fallback to original logic if nothing found
+    #     if not headers:
+    #         for row_offset in range(min(3, table['max_row'] - table['min_row'] + 1)):
+    #             row_idx = table['min_row'] - 1 + row_offset
+    #             if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
+    #                 cell = cell_data[row_idx][col_idx]
+    #                 if cell['value'] and isinstance(cell['value'], str):
+    #                     header = str(cell['value']).strip()
+    #                     print(f"Headers for cell{header}:  ", header)
+    #                     if header and not ExcelAuditSystem._is_numeric_value_static(header):
+    #                         print(f"Appending header for cell{header}:  ", header)
+    #                         headers.append(header)
+    #                         break
+
+    #     return headers if headers else ['Unknown_Col']
     @staticmethod
     def _get_col_hierarchy_from_data(cell_data: List[List[Dict]], table: Dict[str, Any], 
                                     col_num: int) -> List[str]:
-        """Get hierarchical column headers"""
-        headers = []
+        """
+        Improved column header extraction:
+        - Detect the 'Column Labels' row in the table (if present)
+        - Collect header text from a few rows below it (header depth)
+        - If the exact (row, col) header cell is empty/numeric, search left then right
+        across the same header row to find the nearest non-numeric header (handles merged/blank header cells)
+        - Also look above the 'Column Labels' row for a higher-level label (e.g. 'Sum of GWP') and prepend it
+        """
+        headers: List[str] = []
         col_idx = col_num - 1  # Convert to 0-index
 
-        for row_offset in range(min(3, table['max_row'] - table['min_row'] + 1)):
-            row_idx = table['min_row'] - 1 + row_offset
-            if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
-                cell = cell_data[row_idx][col_idx]
-                if cell['value'] and isinstance(cell['value'], str):
-                    header = str(cell['value']).strip()
-                    if header and not ExcelAuditSystem._is_numeric_value_static(header):
-                        headers.append(header)
+        # Helper to test a cell value as candidate header
+        def is_valid_header(val):
+            return isinstance(val, str) and val.strip() and not ExcelAuditSystem._is_numeric_value_static(val.strip())
+
+        # 1) Find any 'Column Labels' marker within table bounds (case-insensitive)
+        found_col_label_row = None
+        for row_idx in range(table['min_row'] - 1, table['max_row']):
+            if row_idx < len(cell_data):
+                # Search across the table columns in this row for marker
+                for scan_col in range(table['min_col'] - 1, table['max_col']):
+                    if scan_col < len(cell_data[row_idx]):
+                        v = cell_data[row_idx][scan_col]['value']
+                        if isinstance(v, str) and 'column label' in v.lower():
+                            found_col_label_row = row_idx
+                            break
+            if found_col_label_row is not None:
+                break
+
+        # 2) If found, consider N rows below the marker as header rows (header depth)
+        header_depth = 2  # you can increase to 3 if needed
+        if found_col_label_row is not None:
+            first_header_row = found_col_label_row + 1
+            last_header_row = min(found_col_label_row + header_depth, table['max_row'] - 1)
+
+            # For each header row (top-to-bottom), try to get header for this column
+            for header_row_idx in range(first_header_row, last_header_row + 1):
+                if header_row_idx < len(cell_data):
+                    # direct cell first
+                    if col_idx < len(cell_data[header_row_idx]):
+                        val = cell_data[header_row_idx][col_idx]['value']
+                        if is_valid_header(val):
+                            headers.append(str(val).strip())
+                            # continue to collect lower-level headers if any
+                            continue
+
+                    # If direct cell not valid, search left then right across the row within table bounds
+                    found_nearest = None
+                    # left search
+                    for c in range(col_idx - 1, table['min_col'] - 2, -1):
+                        if c < 0 or c >= len(cell_data[header_row_idx]):
+                            continue
+                        v = cell_data[header_row_idx][c]['value']
+                        if is_valid_header(v):
+                            found_nearest = str(v).strip()
+                            break
+                    # right search if not found on left
+                    if found_nearest is None:
+                        for c in range(col_idx + 1, table['max_col']):
+                            if c < 0 or c >= len(cell_data[header_row_idx]):
+                                continue
+                            v = cell_data[header_row_idx][c]['value']
+                            if is_valid_header(v):
+                                found_nearest = str(v).strip()
+                                break
+                    if found_nearest:
+                        headers.append(found_nearest)
+                        continue
+
+        # 3) Try to capture a higher-level header above the Column Labels marker (e.g., 'Sum of GWP')
+        if found_col_label_row is not None:
+            for look_up in range(1, 4):  # check up to 3 rows above the marker
+                candidate_row = found_col_label_row - look_up
+                if candidate_row >= 0 and candidate_row < len(cell_data):
+                    # Prefer the cell in the same column; otherwise try nearest non-numeric in that row
+                    if col_idx < len(cell_data[candidate_row]):
+                        v = cell_data[candidate_row][col_idx]['value']
+                        if is_valid_header(v):
+                            headers.insert(0, str(v).strip())  # prepend as higher-level header
+                            break
+                    # otherwise search left/right in that row
+                    found_higher = None
+                    for c in range(table['min_col'] - 1, table['max_col']):
+                        if c < len(cell_data[candidate_row]):
+                            v = cell_data[candidate_row][c]['value']
+                            if is_valid_header(v):
+                                found_higher = str(v).strip()
+                                break
+                    if found_higher:
+                        headers.insert(0, found_higher)
                         break
 
+        # 4) Fallback to original lightweight logic if still nothing found
+        if not headers:
+            for row_offset in range(min(3, table['max_row'] - table['min_row'] + 1)):
+                row_idx = table['min_row'] - 1 + row_offset
+                if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
+                    cell = cell_data[row_idx][col_idx]
+                    if cell['value'] and isinstance(cell['value'], str):
+                        header = str(cell['value']).strip()
+                        if header and not ExcelAuditSystem._is_numeric_value_static(header):
+                            headers.append(header)
+                            break
+
         return headers if headers else ['Unknown_Col']
+
 
     @staticmethod
     def _classify_data_types_static(value: Any, data_patterns: Dict[str, str]) -> str:
@@ -466,58 +594,68 @@ class ExcelAuditSystem:
 
     @staticmethod
     def _build_context_string(sheet_name: str, table_title: str,
-                             row_headers: List[str], col_headers: List[str],
-                             value: Any, data_type: str, table_type: str) -> str:
-        """Build comprehensive context string for embedding"""
-        context_parts = [
-            f"Sheet: {sheet_name}",
-            f"Table: {table_title}",
-            f"Type: {table_type}",
-            f"Row: {' > '.join(row_headers)}",
-            f"Column: {' > '.join(col_headers)}",
-            f"Value: {value}",
-            f"DataType: {data_type}"
-        ]
-
-        return " | ".join(context_parts)
+                            row_headers: List[str], col_headers: List[str],
+                            value: Any, data_type: str, table_type: str) -> str:
+        """Builds a semantically rich context string for embedding."""
+        parts = []
+        
+        # Add meaningful row context
+        if row_headers:
+            parts.append(" ".join(row_headers))
+        
+        # Add meaningful column context  
+        if col_headers:
+            parts.append(" ".join(col_headers))
+        
+        # Add table context if meaningful
+        if table_title and not table_title.startswith("Table_"):
+            parts.append(table_title)
+        
+        # Add value with its type context
+        if data_type in ['percentage', 'growth']:
+            parts.append(f"{value} percentage")
+        elif data_type == 'currency':
+            parts.append(f"{value} amount")
+        
+        return " ".join(parts)
 
     def _create_embeddings_batched(self, batch_size: int = 100) -> None:
         """
-        🔹 OPTIMIZED: Generate Gemini embeddings in batches
-        Significantly reduces API calls
+        OPTIMIZED: Generate Gemini embeddings in batches with correct task_type
         """
         logger.info(f"Creating embeddings for {len(self.context_database)} contexts in batches of {batch_size}...")
 
-        texts = [c.full_context for c in self.context_database]
+        # Preprocess texts consistently (lowercase and strip whitespace)
+        texts = [c.full_context.lower().strip() for c in self.context_database]
         self.embeddings = []
 
         for i in range(0, len(texts), batch_size):
             batch_texts = texts[i:i + batch_size]
             try:
-                result = genai.embed_content(model="models/embedding-001", content=batch_texts)
+                # --- FIX: Added task_type for document embedding ---
+                result = genai.embed_content(
+                    model="models/embedding-001", 
+                    content=batch_texts,
+                    task_type="RETRIEVAL_DOCUMENT"
+                )
                 
+                # The API returns a dictionary with an 'embedding' key holding a list of vectors
                 if isinstance(result, dict) and 'embedding' in result:
-                    batch_result = [result['embedding']] * len(batch_texts)
-                elif isinstance(result, list):
-                    batch_result = result
+                    batch_embeddings = result['embedding']
+                    for emb_vector in batch_embeddings:
+                        arr = np.array(emb_vector, dtype=np.float32)
+                        self.embeddings.append(arr)
                 else:
-                    batch_result = [np.random.rand(768).tolist() for _ in batch_texts]
-
-                # Ensure all embeddings are np.array of shape (768,)
-                for emb in batch_result:
-                    arr = np.array(emb, dtype=np.float32)
-                    if arr.shape[0] != 768:
-                        arr = np.random.rand(768).astype(np.float32)
-                    self.embeddings.append(arr)
+                    logger.warning(f"Unexpected API response for batch {i}. Creating random embeddings as fallback.")
+                    for _ in batch_texts:
+                        self.embeddings.append(np.random.rand(768).astype(np.float32))
 
                 logger.info(f"Generated embeddings for batch {i//batch_size + 1}/{(len(texts)-1)//batch_size + 1}")
-                # time.sleep(0.1)
 
             except Exception as e:
                 logger.error(f"Embedding failed for batch starting at index {i}: {e}")
                 for _ in batch_texts:
                     self.embeddings.append(np.random.rand(768).astype(np.float32))
-
 
         logger.info(f"Generated total {len(self.embeddings)} embeddings")
 
@@ -548,16 +686,3 @@ class ExcelAuditSystem:
 
         return faiss_index
 
-
-# Usage Example:
-def main():
-    """Example usage of the ExcelAuditSystem"""
-    audit_system = ExcelAuditSystem()
-    # excel_path = "/Users/himanshusharma/Downloads/Working.xlsx"
-    excel_path = '/Users/himanshusharma/Personal_Code/sample data/Slide 1.xlsx'
-    results = audit_system.analyse_excel_comprehensive(excel_path)
-    print("Analysis Results:", results)
-    
-
-if __name__ == "__main__":
-    main()

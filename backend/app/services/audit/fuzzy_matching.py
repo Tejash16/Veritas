@@ -36,9 +36,11 @@ class FuzzyMatchService:
     
     async def fuzzy_match_batch(self, pdf_batch: List[Dict]) -> List[Dict]:
         """Perform fuzzy matching on a batch of PDF values"""
+
         if not self.excel_data:
             logger.warning("No Excel data loaded for fuzzy matching")
             return []
+        
         
         fuzzy_results = []
         
@@ -77,16 +79,17 @@ class FuzzyMatchService:
                 if not excel_val or not pdf_value:
                     continue
                 
-                # Try exact match first
+                #Try exact match first
                 if self._is_exact_match(pdf_value, excel_val):
                     matches.append({
                         "excel_value": excel_val,
                         "excel_location": excel_item.get('cell_address'),
                         "excel_context": excel_item.get('full_context'),
-                        "confidence": 1.0,
+                        "confidence": 0.95,
                         "match_type": "exact_value",
                         "business_context": excel_item.get('table_title'),
-                        "matching_algorithm": "exact"
+                        "matching_algorithm": "exact",
+                        "sheet_name": excel_item.get('sheet_name')
                     })
                     continue
                 
@@ -99,7 +102,8 @@ class FuzzyMatchService:
                         "confidence": 0.95,
                         "match_type": "numeric",
                         "business_context": excel_item.get('table_title'),
-                        "matching_algorithm": "numeric"
+                        "matching_algorithm": "numeric",
+                        "sheet_name": excel_item.get('sheet_name')
                     })
                     continue
                 
@@ -114,12 +118,13 @@ class FuzzyMatchService:
                         "confidence": similarity,
                         "match_type": "fuzzy_value",
                         "business_context": excel_item.get('table_title'),
-                        "matching_algorithm": "fuzzy_string"
+                        "matching_algorithm": "fuzzy_string",
+                        "sheet_name": excel_item.get('sheet_name')
                     })
             
-            # Context-based matching if no direct matches found
-            if not matches and pdf_context:
-                matches.extend(await self._context_based_matching(pdf_value, pdf_context, pdf_category))
+            # # Context-based matching if no direct matches found
+            # if not matches and pdf_context:
+            #     matches.extend(await self._context_based_matching(pdf_value, pdf_context, pdf_category))
             
             # Sort by confidence and return top 5 matches
             matches.sort(key=lambda x: x['confidence'], reverse=True)
@@ -157,7 +162,7 @@ class FuzzyMatchService:
                 return False
             
             difference = abs(pdf_num - excel_num) / max(abs(pdf_num), abs(excel_num))
-            return difference <= 0.01  # 1% tolerance
+            return difference <= 0.05  # 1% tolerance
             
         except (ValueError, TypeError):
             return False
@@ -165,6 +170,7 @@ class FuzzyMatchService:
     async def _context_based_matching(self, pdf_value: str, pdf_context: str, pdf_category: str) -> List[Dict]:
         """Perform context-based matching when direct value matching fails"""
         context_matches = []
+        logger.info(f"Performing context-based matching for PDF value '{pdf_value}' with context '{pdf_context}'")
         
         try:
             for excel_item in self.excel_data:
@@ -205,3 +211,170 @@ class FuzzyMatchService:
             "total_fuzzy_matches": total_matches,
             "match_rate": values_with_matches / total_values if total_values > 0 else 0
         }
+    
+
+# if __name__ == "__main__":
+#     # Example usage
+#     service = FuzzyMatchService(similarity_threshold=0.85)
+#     context_json_path = r'/Users/himanshusharma/Personal_Code/new/veritas/backend/faiss_db/contexts.json'
+
+#     with open(context_json_path, "r", encoding="utf-8") as f:
+#         contexts = json.load(f)
+#         logger.info(f"Loaded {len(contexts)} contexts from {context_json_path}")
+#             # Pre-load Excel data for fuzzy matching
+#     if not service.load_excel_data(contexts):
+#         logger.warning("Fuzzy matching data loading failed, but continuing without fuzzy matching")
+    
+#     # Example PDF batch
+#     pdf_batch = [
+#     {
+#         "id": "value_1_001",
+#         "value": "+44%",
+#         "normalized_value": 0.44,
+#         "data_type": "percentage",
+#         "business_context": {
+#             "semantic_meaning": "Year-over-year growth percentage for Retail GWP.",
+#             "business_category": "growth",
+#             "presentation_priority": "primary",
+#             "calculation_type": "percentage"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_002",
+#         "value": "2759",
+#         "normalized_value": 2759.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Total Retail GWP for the current period.",
+#             "business_category": "financial",
+#             "presentation_priority": "primary",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_003",
+#         "value": "1916",
+#         "normalized_value": 1916.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Retail GWP for FY24.",
+#             "business_category": "financial",
+#             "presentation_priority": "secondary",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_004",
+#         "value": "596",
+#         "normalized_value": 596.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY24.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_005",
+#         "value": "628",
+#         "normalized_value": 628.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY24.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_006",
+#         "value": "250",
+#         "normalized_value": 250.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY24.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_007",
+#         "value": "453",
+#         "normalized_value": 453.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY24.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_008",
+#         "value": "820",
+#         "normalized_value": 820.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY25.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_009",
+#         "value": "898",
+#         "normalized_value": 898.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY25.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     },
+#     {
+#         "id": "value_1_010",
+#         "value": "471",
+#         "normalized_value": 471.0,
+#         "data_type": "metric",
+#         "business_context": {
+#             "semantic_meaning": "Component of Retail GWP for FY25.",
+#             "business_category": "financial",
+#             "presentation_priority": "supporting",
+#             "calculation_type": "absolute"
+#         },
+#         "confidence": 0.9,
+#         "page_number": 1
+#     }
+# ]
+    
+    
+#     import asyncio
+#     fuzzy_results = asyncio.run(service.fuzzy_match_batch(pdf_batch))
+    
+#     for result in fuzzy_results:
+#         logger.info(f"Fuzzy Match Result: {result}")
+    
+#     summary = service.get_matching_summary(fuzzy_results)
+#     logger.info(f"Fuzzy Matching Summary: {summary}")

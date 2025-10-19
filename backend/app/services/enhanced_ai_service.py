@@ -35,7 +35,7 @@ class EnhancedGeminiService:
         
         genai.configure(api_key=api_key)
         # Using more capable models
-        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
+        self.model = genai.GenerativeModel('gemini-2.5-pro')
         self.ai_enabled = True
         self.vector_db_path = None
         # Improved embedding model
@@ -146,10 +146,24 @@ class EnhancedGeminiService:
             
             # Build query text for vector search (existing code)
             business_context = pdf_value.get('business_context', {})
-            query_text = f"Value: {pdf_value['value']} | Context: {business_context.get('semantic_meaning', '')} | Category: {business_context.get('business_category', '')} | Type: {business_context.get('calculation_type', '')}"
+            pdf_semantic_context = business_context.get('semantic_meaning', 'No context')
+            pdf_value_str = pdf_value.get('value', '')
+
+            query_parts = []
+            if business_context.get('business_category'):
+                # Clean the parts as you add them
+                query_parts.append(str(business_context['business_category']).lower().strip())
+            if pdf_semantic_context and pdf_semantic_context != 'No context':
+                query_parts.append(str(pdf_semantic_context).lower().strip())
+
+            # Also clean the value and data_type
+            query_parts.append(f"{str(pdf_value_str).lower().strip()} {str(pdf_value.get('data_type', '')).lower().strip()}")
+
+            query_text = " ".join(filter(None, query_parts)) # filter(None, ...) removes empty strings
 
             # Generate embedding and search FAISS (existing code)
-            embedding = await self._generate_embedding(query_text)
+            embedding = await self._generate_embedding(query_text) # This will now use the correct task_type
+        
             D, I = self.faiss_index.search(np.array([embedding]).astype('float32'), k=5)
             
             vector_matches = []
@@ -162,7 +176,8 @@ class EnhancedGeminiService:
                         "excel_context": ctx.get("full_context"),
                         "confidence": float(score),
                         "match_type": "vector_match",
-                        "business_context": ctx.get("table_title")
+                        "business_context": ctx.get("table_title"),
+                        'sheet_name': ctx.get('sheet_name'),
                     })
 
             enhanced_batch.append({
@@ -188,6 +203,7 @@ class EnhancedGeminiService:
     3. If no direct match, check if it's a derived metric (growth rate, percentage, ratio)
     4. For derived metrics, attempt calculation using relevant Excel data
     5. Assign appropriate validation status
+    6. The pdf context and excel context matching takes priority while matching, if these contexts are not related even if there is a direct match in values, mark it as unverifiable
 
     PRIORITIZATION:
     - Use fuzzy matches first when confidence > 0.9
@@ -203,9 +219,9 @@ class EnhancedGeminiService:
                 "pdf_context": "FY25 revenue growth",
                 "validation_status": "matched|mismatched|unverifiable",
                 "excel_match": {{
-                    "source_cell": "Sheet!B5",
-                    "Excel_Cell_used_for_match": "B5", (if source cell is more then one cell follow B5!O10 pattern)
-                    "Source_Sheet": "Sheet",
+                    "source_cell": "YourSheetName!B5",
+                    "Excel_Cell_used_for_match": "B5",  (if source cell is more then one cell follow B5!O10 pattern)
+                    "Source_Sheet": "YourSheetName",
                     "excel_value": "2759",
                     "match_confidence": 0.95,
                     "calculation_basis": "direct_match|calculated|inferred",
@@ -221,7 +237,7 @@ class EnhancedGeminiService:
     When comparing values:
     - Round Excel floats to nearest 2 decimal places.
     - Convert decimals to percentages if context mentions "%".
-    - Treat values within ±5% difference as equivalent matches.
+    - Treat values within ±3% difference as equivalent matches.
     - Use Excel context (row/column headers, table titles) to determine if a PDF label corresponds to that Excel value.
 
     Validation Status Guide(Only these 3 validation status is allowed):
@@ -237,8 +253,13 @@ class EnhancedGeminiService:
 
         try:
             response = self.model.generate_content(prompt)
+
             result = await self._parse_gemini_json_response_robust(response.text, f"vector_audit_batch_{batch_num}")
             
+            # with open(f'vector_audit_batch_{batch_num}_response.json', 'w', encoding='utf-8') as f:
+            #     json.dump(result, f, ensure_ascii=False, indent=4)
+            # with open(f'vector_audit_batch_{batch_num}_prompt.txt', 'w', encoding='utf-8') as f:
+            #     f.write(prompt)
             batch_results = result.get("batch_results", [])
 
             # Ensure correct number of results
@@ -287,10 +308,24 @@ class EnhancedGeminiService:
                 return []
 
     async def _generate_embedding(self, text: str):
-        """Generate embedding using Gemini API"""
-        result = genai.embed_content(model="models/embedding-001", content=text)
-        return np.array(result['embedding']).astype('float32')
-
+        """Generate embedding for a query string using Gemini API."""
+        # Preprocess the query text to match the document preprocessing
+        processed_text = text.lower().strip()
+        
+        result = genai.embed_content(
+            model="models/embedding-001", 
+            content=processed_text,
+            task_type="RETRIEVAL_QUERY"  # Specify task_type for queries
+        )
+        
+        # The API response for a single string is a dictionary with a single embedding
+        if 'embedding' in result:
+            return np.array(result['embedding']).astype('float32')
+        else:
+            logger.error("Failed to generate embedding for query text.")
+            # Return a zero vector or handle the error as appropriate
+            return np.zeros(768, dtype=np.float32)
+        
     async def _parse_gemini_json_response_robust(self, response_text: str, context: str) -> Dict[str, Any]:
         """Robust JSON parsing for Gemini responses with multiple fallback strategies"""
         try:
@@ -362,18 +397,18 @@ enhanced_gemini_service = EnhancedGeminiService()
 # if __name__ == "__main__":
 #     enhanced_gemini_service = EnhancedGeminiService()
 #     async def main():
-#         result_pdf = await enhanced_gemini_service.extract_comprehensive_pdf_data('/Users/himanshusharma/Downloads/ABHI IR Q1FY26 v12.pdf')
+#         result_pdf = await enhanced_gemini_service.extract_comprehensive_pdf_data('/Users/himanshusharma/Personal_Code/sample data/')
 #         with open('result.json', 'w', encoding='utf-8') as f:
 #             json.dump(result_pdf, f, ensure_ascii=False, indent=4)
         
-        # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Downloads/investor deck working_Q1 FY26.xlsx')
-        # print(result)
-        # result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Personal_Code/sample data/Slide 1.xlsx')
-        # print(result)
+#         result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Downloads/investor deck working_Q1 FY26.xlsx')
+#         print(result)
+#         result = await enhanced_gemini_service.analyze_excel_comprehensive('/Users/himanshusharma/Personal_Code/sample data/Slide 1.xlsx')
+#         print(result)
 
-    #     with open('/Users/himanshusharma/Personal_Code/new/veritas/result.json', 'r', encoding='utf-8') as f:
-    #         pdf_data = json.load(f)
-    #     result = await enhanced_gemini_service.run_direct_comprehensive_audit(pdf_data)
-    #     with open('result_complete.json', 'w', encoding='utf-8') as f:
-    #         json.dump(result, f, ensure_ascii=False, indent=4)
-    # asyncio.run(main())
+#         with open('/Users/himanshusharma/Personal_Code/new/veritas/result.json', 'r', encoding='utf-8') as f:
+#             pdf_data = json.load(f)
+#         result = await enhanced_gemini_service.run_direct_comprehensive_audit(pdf_data)
+#         with open('result_complete.json', 'w', encoding='utf-8') as f:
+#             json.dump(result, f, ensure_ascii=False, indent=4)
+#     asyncio.run(main())

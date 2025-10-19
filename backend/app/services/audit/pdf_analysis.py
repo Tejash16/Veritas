@@ -28,7 +28,7 @@ class PdfAnalysisService:
         
         genai.configure(api_key=api_key)
         # self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
-        self.model = genai.GenerativeModel('gemini-2.5-flash-lite')
+        self.model = genai.GenerativeModel('gemini-2.5-pro')
         self.ai_enabled = True
 
         logger.info("Enhanced Gemini 2.5 Pro PDF Service initialized with comprehensive extraction settings")
@@ -94,14 +94,14 @@ class PdfAnalysisService:
             - Any number that exists purely as a reference, label, or metadata
 
             ✅ ONLY EXTRACT:
-            - Financial, market, or operational metrics with clear business meaning
+            - Financial, market, or operational metrics with clear business meaning(check around the number for complete context)
             - Percentages, ratios, and growth figures
             - Quantitative data directly tied to tables, charts, or performance indicators
             - Dates or periods only if they are attached to a numeric metric (e.g., "Revenue in Q1 FY26: $10M")
 
             For each number, provide:
             - Exact value as displayed
-            - Business context
+            - Detailed Business context with page heading that is present on the slide(Example : Plan Achievement for the period - Proprietary) to be included in semantic meaning
             - Normalized coordinates [x1, y1, x2, y2] on 0–1 scale
             - Data type classification
             - Only include data points that provide measurable business insight
