@@ -1,5 +1,5 @@
 // src/components/Dashboard/Preview.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import ExcelViewer from '../Viewer/ExcelViewer';
 import { enhancedApiService } from '../../services/api';
 
@@ -13,6 +13,20 @@ const Preview = ({ preview, sessionId }) => {
   const [error, setError] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [pageFilter, setPageFilter] = useState('all');
+  const [pageDropdownOpen, setPageDropdownOpen] = useState(false);
+  const pageDropdownRef = useRef(null);
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (pageDropdownRef.current && !pageDropdownRef.current.contains(event.target)) {
+        setPageDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const parseMultipleCells = (cellRef) => {
     if (!cellRef || typeof cellRef !== 'string') return [];
@@ -37,12 +51,8 @@ const Preview = ({ preview, sessionId }) => {
 
   const transformedValues = React.useMemo(() => {
     if (!preview || !Array.isArray(preview)) {
-      // console.log('[Preview] No preview data or not array:', preview);
       return [];
     }
-
-    // console.log('[Preview] Raw preview data:', preview);
-    // console.log('[Preview] Total items in preview:', preview.length);
 
     const statusCounts = {
       matched: 0,
@@ -59,24 +69,16 @@ const Preview = ({ preview, sessionId }) => {
       else statusCounts.other++;
     });
 
-    // console.log('[Preview] Status distribution:', statusCounts);
-
     const values = preview
       .filter(result => {
         const status = result.validation_status?.toLowerCase();
         const shouldInclude = status === 'matched' || status === 'mismatched';
-
-        if (!shouldInclude) {
-          // console.log(`[Preview] Filtering out ${result.pdf_value_id} with status: ${status}`);
-        }
-
         return shouldInclude;
       })
       .map((result, index) => {
         const excelMatch = result.excel_match || {};
 
         if (!excelMatch.Source_Sheet && !excelMatch.Excel_Cell_used_for_match) {
-          // console.log(`[Preview] Skipping value ${result.pdf_value_id}: no excel match`);
           return null;
         }
 
@@ -85,11 +87,6 @@ const Preview = ({ preview, sessionId }) => {
         const cellRefs = parseMultipleCells(rawCellRef);
 
         if (!sheetName || cellRefs.length === 0) {
-          // console.log(`[Preview] Skipping value ${result.pdf_value_id}: invalid sheet or cells`, {
-          //   sheetName,
-          //   rawCellRef,
-          //   parsedCells: cellRefs
-          // });
           return null;
         }
 
@@ -113,24 +110,6 @@ const Preview = ({ preview, sessionId }) => {
       })
       .filter(v => v !== null);
 
-    const finalStatusCounts = {
-      matched: values.filter(v => v.status === 'matched').length,
-      mismatched: values.filter(v => v.status === 'mismatched').length
-    };
-
-    // console.log('[Preview] Transformed values:', values);
-    // console.log('[Preview] Final counts - Matched:', finalStatusCounts.matched, 'Mismatched:', finalStatusCounts.mismatched);
-    // console.log('[Preview] Total values shown:', values.length, '(filtered out', statusCounts.unverifiable, 'unverifiable)');
-
-    const multiCellValues = values.filter(v => v.cells.length > 1);
-    if (multiCellValues.length > 0) {
-      // console.log('[Preview] Values with multiple cells:', multiCellValues.map(v => ({
-      //   id: v.id,
-      //   value: v.display,
-      //   cells: v.cells
-      // })));
-    }
-
     return values;
   }, [preview, availableSheets]);
 
@@ -146,10 +125,7 @@ const Preview = ({ preview, sessionId }) => {
         setLoading(true);
         setError(null);
 
-        // console.log('[Preview] Loading data for audit session:', sessionId);
-
         const auditResults = await enhancedApiService.getAuditResults(sessionId);
-        // console.log('[Preview] Audit results:', auditResults);
 
         const uploadSessionIdFromAudit = auditResults.upload_session_id;
         if (!uploadSessionIdFromAudit) {
@@ -159,7 +135,6 @@ const Preview = ({ preview, sessionId }) => {
         setUploadSessionId(uploadSessionIdFromAudit);
 
         const validationData = await enhancedApiService.getValidationData(uploadSessionIdFromAudit);
-        // console.log('[Preview] Validation data:', validationData);
 
         if (validationData.excel_documents || validationData.excel_file_id) {
           try {
@@ -171,10 +146,9 @@ const Preview = ({ preview, sessionId }) => {
               if (sheets.length > 0) {
                 setDefaultSheet(sheets[0]);
               }
-              // console.log('[Preview] Available sheets:', sheets);
             }
           } catch (err) {
-            // console.warn('[Preview] Could not load sheet names:', err);
+            // Sheet loading failed
           }
         }
 
@@ -188,7 +162,6 @@ const Preview = ({ preview, sessionId }) => {
 
         setLoading(false);
       } catch (err) {
-        // console.error('[Preview] Failed to load Excel data:', err);
         setError(`Failed to load Excel file: ${err.message}`);
         setLoading(false);
       }
@@ -211,7 +184,7 @@ const Preview = ({ preview, sessionId }) => {
     }
   };
 
-  // Get unique page numbers for filter dropdown - MUST be before any returns
+  // Get unique page numbers for filter dropdown
   const uniquePages = React.useMemo(() => {
     const pages = new Set();
     transformedValues.forEach(v => {
@@ -221,7 +194,7 @@ const Preview = ({ preview, sessionId }) => {
     return Array.from(pages).sort((a, b) => parseInt(a) - parseInt(b));
   }, [transformedValues]);
 
-  // Apply filters - MUST be before any returns
+  // Apply filters
   const filteredValues = React.useMemo(() => {
     return transformedValues.filter(v => {
       const matchesStatus = statusFilter === 'all' || v.status.toLowerCase() === statusFilter;
@@ -235,30 +208,23 @@ const Preview = ({ preview, sessionId }) => {
   const mismatchedCount = transformedValues.filter(v => v.status === 'mismatched').length;
 
   const handleValueClick = (value) => {
-    // console.log('[Preview] Value clicked:', {
-    //   id: value.id,
-    //   display: value.display,
-    //   sheet: value.sheet,
-    //   cells: value.cells,
-    //   cellCount: value.cells.length,
-    //   status: value.status
-    // });
-
     const isSheetValid = isValidSheet(value.sheet);
     if (!isSheetValid) {
-      // console.warn(`[Preview] Invalid sheet name: "${value.sheet}". Available sheets:`, availableSheets);
       return;
     }
 
     const cellPattern = /^[A-Z]+\d+$/i;
     const allCellsValid = value.cells.every(cell => cellPattern.test(cell));
     if (!allCellsValid) {
-      const invalidCells = value.cells.filter(cell => !cellPattern.test(cell));
-      // console.warn(`[Preview] Invalid cell references:`, invalidCells);
       return;
     }
 
     setActive(value);
+  };
+
+  const handlePageSelect = (page) => {
+    setPageFilter(page);
+    setPageDropdownOpen(false);
   };
 
   if (loading) {
@@ -333,55 +299,52 @@ const Preview = ({ preview, sessionId }) => {
               <label className="block text-xs font-medium text-gray-700 mb-1">
                 PDF Page
               </label>
-
-              {uniquePages.length > 8 ? (
-                // Chip scroller when there are many pages
-                <div
-                  className="flex items-center gap-2 overflow-x-auto whitespace-nowrap px-1 py-1.5 border border-gray-300 rounded-md bg-white"
-                  role="tablist"
-                  aria-label="PDF Page Filter"
+              {/* Custom Dropdown with Scrolling */}
+              <div ref={pageDropdownRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPageDropdownOpen(!pageDropdownOpen)}
+                  className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white text-left flex items-center justify-between"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setPageFilter('all')}
-                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${pageFilter === 'all'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
-                      }`}
+                  <span>
+                    {pageFilter === 'all' ? 'All Pages' : `Page ${pageFilter}`}
+                  </span>
+                  <svg 
+                    className={`w-4 h-4 transition-transform ${pageDropdownOpen ? 'rotate-180' : ''}`} 
+                    fill="none" 
+                    stroke="currentColor" 
+                    viewBox="0 0 24 24"
                   >
-                    All
-                  </button>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
 
-                  {uniquePages.map((page) => (
+                {pageDropdownOpen && (
+                  <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-60 overflow-y-auto">
                     <button
-                      key={page}
                       type="button"
-                      onClick={() => setPageFilter(page)}
-                      className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${pageFilter === page
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
-                        }`}
-                      aria-pressed={pageFilter === page}
+                      onClick={() => handlePageSelect('all')}
+                      className={`w-full text-left px-3 py-2 text-xs hover:bg-gray-100 ${
+                        pageFilter === 'all' ? 'bg-blue-50 text-blue-700 font-medium' : ''
+                      }`}
                     >
-                      Page {page}
+                      All Pages
                     </button>
-                  ))}
-                </div>
-              ) : (
-                // Regular select for small counts
-                <select
-                  value={pageFilter}
-                  onChange={(e) => setPageFilter(e.target.value)}
-                  className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                >
-                  <option value="all">All Pages</option>
-                  {uniquePages.map((page) => (
-                    <option key={page} value={page}>
-                      Page {page}
-                    </option>
-                  ))}
-                </select>
-              )}
+                    {uniquePages.map(page => (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => handlePageSelect(page)}
+                        className={`w-full text-left px-3 py-2 text-xs hover:bg-gray-100 ${
+                          pageFilter === page ? 'bg-blue-50 text-blue-700 font-medium' : ''
+                        }`}
+                      >
+                        Page {page}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -489,7 +452,7 @@ const Preview = ({ preview, sessionId }) => {
         </div>
       </div>
 
-      {/* RIGHT PANEL: Excel Viewer - Always shown */}
+      {/* RIGHT PANEL: Excel Viewer */}
       <div className="border rounded-lg overflow-hidden bg-white shadow-sm">
         {excelFileId && activeSheetToShow ? (
           <ExcelViewer
