@@ -1,0 +1,532 @@
+# Veritas AI Auditor - Project Context
+
+## Project Overview
+
+Veritas AI Auditor is an enterprise-grade AI-powered document validation system that automatically validates business PDF presentations against source Excel spreadsheets. The system uses Google Gemini 2.5 Pro for intelligent data extraction and validation.
+
+## Technology Stack
+
+### Backend
+- **Framework**: FastAPI (Python 3.9+)
+- **Database**: SQLAlchemy ORM with SQLite (dev) / PostgreSQL (prod)
+- **AI Service**: Google Gemini 2.5 Pro for document analysis
+- **Authentication**: JWT-based auth with HTTPBearer
+- **Logging**: Structlog for structured logging
+- **File Processing**: PyMuPDF (fitz), openpyxl for document parsing
+- **Configuration**: python-decouple for environment management
+
+### Frontend
+- **Framework**: React 18.3.1
+- **Build Tool**: Vite 7.x
+- **Styling**: Tailwind CSS 3.4
+- **HTTP Client**: Axios 1.12.2
+- **Routing**: React Router DOM 7.x
+- **Notifications**: React Hot Toast
+- **Charts**: Chart.js with react-chartjs-2
+- **Icons**: Lucide React
+- **Drag & Drop**: React Dropzone
+
+### Development Tools
+- **Linting**: ESLint 9.x with React plugins
+- **CSS Processing**: PostCSS with Autoprefixer
+- **Package Management**: npm
+
+## Project Structure
+
+```
+veritas-dev/
+├── backend/
+│   ├── app/
+│   │   ├── api/              # API route handlers
+│   │   │   ├── auth.py       # Authentication endpoints
+│   │   │   ├── upload.py     # File upload endpoints
+│   │   │   ├── audit.py      # Audit endpoints
+│   │   │   ├── reports.py    # Report generation
+│   │   │   └── excel.py      # Excel viewer endpoints
+│   │   ├── services/         # Business logic layer
+│   │   │   ├── ai_service.py
+│   │   │   ├── enhanced_ai_service.py
+│   │   │   ├── pdf_service.py
+│   │   │   ├── excel_service.py
+│   │   │   ├── audit_service.py
+│   │   │   ├── mapping_service.py
+│   │   │   └── report_service.py
+│   │   ├── models/           # Database models
+│   │   │   ├── user.py
+│   │   │   ├── document.py
+│   │   │   └── audit.py
+│   │   ├── utils/            # Utility functions
+│   │   │   ├── file_handler.py
+│   │   │   ├── security.py
+│   │   │   └── metrics.py
+│   │   ├── database/         # Database configuration
+│   │   ├── config.py         # Application configuration
+│   │   └── main.py           # FastAPI application entry point
+│   ├── uploads/              # Uploaded files storage
+│   ├── requirements.txt      # Python dependencies
+│   └── .env                  # Environment variables
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── Common/       # Shared components
+│   │   │   ├── Dashboard/    # Dashboard components
+│   │   │   ├── Upload/       # File upload components
+│   │   │   ├── Validation/   # Validation UI components
+│   │   │   └── Viewer/       # Document viewer components
+│   │   ├── services/         # API service layer
+│   │   │   ├── api.js        # Main API client
+│   │   │   ├── auth.js       # Auth service
+│   │   │   └── fileService.js
+│   │   ├── hooks/            # Custom React hooks
+│   │   ├── utils/            # Utility functions
+│   │   ├── App.jsx           # Main application component
+│   │   └── index.js          # Application entry point
+│   ├── package.json          # Node dependencies
+│   ├── vite.config.js        # Vite configuration
+│   └── tailwind.config.js    # Tailwind configuration
+├── docs/                     # Documentation
+├── scripts/                  # Build and deployment scripts
+└── README.md                 # Project documentation
+```
+
+## Core Features
+
+1. **AI-Powered Data Extraction**: Uses Google Gemini 2.5 Pro to extract data from PDFs and Excel files
+2. **Intelligent Validation**: Automatically validates PDF values against Excel source data
+3. **Interactive UI**: User-friendly interface for reviewing and confirming validations
+4. **Comprehensive Auditing**: Context-aware validation with detailed discrepancy analysis
+5. **Multi-Format Reporting**: Interactive dashboards and detailed reports
+6. **Enterprise Security**: JWT authentication, secure file storage, input validation
+
+## Coding Guidelines
+
+### General Principles
+
+1. **Code Quality**
+   - Write clean, readable, and maintainable code
+   - Follow DRY (Don't Repeat Yourself) principle
+   - Use meaningful variable and function names
+   - Add comments for complex logic, but prefer self-documenting code
+   - Handle errors gracefully with appropriate error messages
+
+2. **Security**
+   - NEVER commit API keys, secrets, or credentials to version control
+   - Always validate and sanitize user inputs
+   - Use parameterized queries to prevent SQL injection
+   - Implement proper authentication and authorization checks
+   - Follow OWASP security best practices
+
+3. **Performance**
+   - Optimize database queries (avoid N+1 queries)
+   - Use pagination for large datasets
+   - Implement caching where appropriate
+   - Use async/await for I/O operations
+   - Monitor and log performance metrics
+
+### Backend (Python/FastAPI)
+
+1. **Code Style**
+   - Follow PEP 8 style guide
+   - Use type hints for function parameters and return types
+   - Use snake_case for variables and functions
+   - Use PascalCase for class names
+   - Maximum line length: 120 characters
+
+2. **API Endpoints**
+   - Use RESTful conventions for endpoint naming
+   - Include proper HTTP status codes
+   - Use Pydantic models for request/response validation
+   - Add clear docstrings to endpoint functions
+   - Group related endpoints using routers
+
+3. **Database**
+   - Use SQLAlchemy ORM for database operations
+   - Define models with proper relationships
+   - Always use timezone-aware datetime objects (UTC)
+   - Use database transactions appropriately
+   - Close database sessions in finally blocks
+
+4. **Error Handling**
+   ```python
+   # Use HTTPException for API errors
+   from fastapi import HTTPException, status
+
+   if not user:
+       raise HTTPException(
+           status_code=status.HTTP_404_NOT_FOUND,
+           detail="User not found"
+       )
+
+   # Use structured logging
+   import structlog
+   logger = structlog.get_logger()
+
+   try:
+       # Operation
+       logger.info(f"Processing document: {doc_id}")
+   except Exception as e:
+       logger.error(f"Failed to process document: {e}")
+       raise HTTPException(status_code=500, detail=str(e))
+   ```
+
+5. **Service Layer Pattern**
+   - Keep business logic in service classes
+   - API endpoints should be thin, delegating to services
+   - Services should be reusable and testable
+   - Use dependency injection where appropriate
+
+6. **Authentication**
+   ```python
+   # Always use the get_current_user dependency
+   from fastapi import Depends
+
+   @app.get("/api/protected")
+   async def protected_route(
+       current_user: User = Depends(get_current_user),
+       db: Session = Depends(get_db)
+   ):
+       # Your logic here
+   ```
+
+### Frontend (React/JavaScript)
+
+1. **Code Style**
+   - Use ES6+ features (arrow functions, destructuring, template literals)
+   - Use camelCase for variables and functions
+   - Use PascalCase for component names
+   - Prefer functional components with hooks over class components
+   - Use 2 spaces for indentation
+
+2. **Component Structure**
+   ```jsx
+   // Import order: React, third-party, local components, styles
+   import React, { useState, useEffect } from 'react';
+   import axios from 'axios';
+   import MyComponent from './MyComponent';
+   import './styles.css';
+
+   function ComponentName({ prop1, prop2 }) {
+     // Hooks at the top
+     const [state, setState] = useState(initialValue);
+
+     // Effects
+     useEffect(() => {
+       // Effect logic
+     }, [dependencies]);
+
+     // Event handlers
+     const handleEvent = () => {
+       // Handler logic
+     };
+
+     // Render
+     return (
+       <div className="container">
+         {/* JSX */}
+       </div>
+     );
+   }
+
+   export default ComponentName;
+   ```
+
+3. **State Management**
+   - Use React hooks (useState, useEffect, useContext) for state
+   - Keep state as close to where it's used as possible
+   - Lift state up only when necessary
+   - Use custom hooks for reusable stateful logic
+
+4. **API Calls**
+   - Always use the apiService from `services/api.js`
+   - Handle loading and error states
+   - Use try-catch for error handling
+   - Show user-friendly error messages using toast notifications
+
+   ```jsx
+   import { toast } from 'react-hot-toast';
+   import apiService from '../services/api';
+
+   const fetchData = async () => {
+     try {
+       setLoading(true);
+       const data = await apiService.getData();
+       setData(data);
+     } catch (error) {
+       toast.error(error.message || 'Failed to fetch data');
+     } finally {
+       setLoading(false);
+     }
+   };
+   ```
+
+5. **Styling with Tailwind**
+   - Use Tailwind utility classes for styling
+   - Create component classes in Tailwind config for reusable patterns
+   - Use responsive design utilities (sm:, md:, lg:, xl:)
+   - Maintain consistent spacing and colors using Tailwind's design system
+   - Extract repeated patterns into components
+
+6. **Error Handling**
+   - Use ErrorBoundary component to catch React errors
+   - Display user-friendly error messages
+   - Log errors for debugging
+   - Provide fallback UI for error states
+
+7. **Performance**
+   - Use React.memo for expensive components
+   - Implement proper dependency arrays in useEffect
+   - Lazy load components when appropriate
+   - Optimize large lists with virtualization (react-window)
+   - Debounce expensive operations (search, API calls)
+
+### API Communication
+
+1. **API Service Pattern**
+   - Use the centralized API service class
+   - Axios interceptors handle auth tokens automatically
+   - API responses are unwrapped (return response.data)
+   - Errors are enriched with status codes and details
+
+2. **Request Format**
+   ```javascript
+   // GET request
+   const data = await apiService.getData();
+
+   // POST request with body
+   const result = await apiService.createItem({ name, value });
+
+   // File upload
+   const formData = new FormData();
+   formData.append('file', file);
+   const response = await apiService.uploadDocuments(formData);
+   ```
+
+3. **Error Handling**
+   - All API errors include: message, status, data, url, method
+   - Check error.status to determine error type
+   - Use error.data for server-provided error details
+
+### Database Conventions
+
+1. **Model Naming**
+   - Use singular names for models (User, Document, not Users, Documents)
+   - Use descriptive column names
+   - Always include id, created_date, and updated_date where applicable
+
+2. **Datetime Handling**
+   ```python
+   from datetime import datetime, timezone
+
+   # Always use timezone-aware datetimes
+   created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+   ```
+
+3. **JSON Columns**
+   - Use JSON columns for flexible/nested data structures
+   - Validate JSON structure in application code
+   - Be mindful of queryability limitations
+
+### File Handling
+
+1. **File Uploads**
+   - Validate file types on both frontend and backend
+   - Use unique filenames (UUID-based) to prevent conflicts
+   - Store files outside the git repository
+   - Implement file size limits
+   - Clean up temporary files after processing
+
+2. **File Processing**
+   - Process files asynchronously for large files
+   - Provide progress feedback to users
+   - Handle processing errors gracefully
+   - Store processing results in database
+
+### Logging
+
+1. **Backend Logging**
+   ```python
+   import structlog
+   logger = structlog.get_logger()
+
+   # Info level for normal operations
+   logger.info(f"User {user_id} uploaded document",
+               doc_id=doc.id, filename=doc.filename)
+
+   # Warning for recoverable issues
+   logger.warning(f"Missing optional field: {field_name}")
+
+   # Error for failures
+   logger.error(f"Processing failed: {error}",
+                doc_id=doc.id, exc_info=True)
+   ```
+
+2. **Frontend Logging**
+   - Use console.log for development debugging
+   - Implement error tracking service for production
+   - Log user actions for analytics
+
+### Environment Configuration
+
+1. **Backend (.env)**
+   ```env
+   # Required environment variables
+   SECRET_KEY=your-secret-key
+   DATABASE_URL=sqlite:///./veritas.db
+   GEMINI_API_KEY=your-gemini-api-key
+   UPLOAD_DIR=./uploads
+   ```
+
+2. **Frontend**
+   - API base URL configured in services/api.js
+   - Use environment variables for different environments
+
+### Testing Guidelines
+
+1. **Backend Testing**
+   - Write unit tests for service layer
+   - Write integration tests for API endpoints
+   - Use pytest for testing framework
+   - Mock external dependencies (AI service, database)
+
+2. **Frontend Testing**
+   - Test user interactions
+   - Test error states
+   - Test loading states
+   - Use React Testing Library
+
+### Git Commit Messages
+
+- Use clear, descriptive commit messages
+- Format: `type(scope): description`
+- Types: feat, fix, docs, style, refactor, test, chore
+- Examples:
+  - `feat(api): add audit results endpoint`
+  - `fix(ui): resolve file upload validation issue`
+  - `docs(readme): update installation instructions`
+
+### Documentation
+
+1. **Code Documentation**
+   - Add docstrings to all public functions and classes
+   - Document complex algorithms and business logic
+   - Keep README.md up to date
+   - Document API endpoints in docstrings
+
+2. **API Documentation**
+   - FastAPI automatically generates OpenAPI docs at `/docs`
+   - Add description fields to endpoint decorators
+   - Document request/response models with Pydantic
+
+## Common Patterns
+
+### Authentication Flow
+1. User logs in with credentials
+2. Backend validates and returns JWT token
+3. Frontend stores token in localStorage
+4. API service adds token to all requests via interceptor
+5. Backend validates token on protected routes
+
+### Document Processing Flow
+1. User uploads PDF and Excel files
+2. Backend stores files and creates upload session
+3. AI service extracts data from documents
+4. System performs validation and matching
+5. User reviews validation results
+6. System generates audit report
+
+### Error Handling Pattern
+1. Try-catch in async functions
+2. Log errors with context
+3. Show user-friendly messages via toast
+4. Provide fallback UI when appropriate
+5. Track errors for monitoring
+
+## Development Workflow
+
+1. **Starting Development**
+   ```bash
+   # Backend
+   cd backend
+   python -m venv venv
+   source venv/bin/activate  # or venv\Scripts\activate on Windows
+   pip install -r requirements.txt
+   uvicorn app.main:app --reload --port 8008
+
+   # Frontend
+   cd frontend
+   npm install
+   npm run start
+   ```
+
+2. **Making Changes**
+   - Create feature branch from main
+   - Make changes following coding guidelines
+   - Test locally
+   - Commit with clear message
+   - Create pull request
+
+3. **Before Committing**
+   - Run linters (eslint for frontend)
+   - Test your changes
+   - Update documentation if needed
+   - Ensure no secrets are committed
+
+## AI Service Integration
+
+- Google Gemini 2.5 Pro is used for document analysis
+- API key stored in environment variables
+- Structured prompts for consistent extraction
+- Handle rate limits and errors gracefully
+- Log AI service usage for cost tracking
+
+## Performance Considerations
+
+1. **Database**
+   - Use indexes on frequently queried columns
+   - Optimize complex queries
+   - Use pagination for large result sets
+
+2. **Frontend**
+   - Lazy load components and routes
+   - Optimize images and assets
+   - Use virtual scrolling for large lists
+   - Minimize bundle size
+
+3. **API**
+   - Use async/await for I/O operations
+   - Implement caching where appropriate
+   - Return minimal necessary data
+
+## Security Checklist
+
+- [ ] All API endpoints require authentication
+- [ ] Input validation on all user inputs
+- [ ] File upload validation (type, size)
+- [ ] SQL injection prevention (use ORM)
+- [ ] XSS prevention (React escapes by default)
+- [ ] Secrets in environment variables
+- [ ] CORS properly configured
+- [ ] Rate limiting implemented
+- [ ] JWT tokens have expiration
+
+## Troubleshooting
+
+### Common Issues
+
+1. **CORS errors**: Check CORS configuration in backend/app/main.py
+2. **Authentication failures**: Verify JWT token in localStorage
+3. **File upload failures**: Check file size limits and allowed types
+4. **AI extraction errors**: Verify Gemini API key and quota
+5. **Database errors**: Check database connection and migrations
+
+## Resources
+
+- FastAPI Documentation: https://fastapi.tiangolo.com/
+- React Documentation: https://react.dev/
+- Tailwind CSS: https://tailwindcss.com/
+- Google Gemini API: https://ai.google.dev/
+- SQLAlchemy: https://docs.sqlalchemy.org/
+
+---
+
+**Note**: This document should be updated as the project evolves. Keep it synchronized with actual implementation.
