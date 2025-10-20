@@ -10,12 +10,14 @@ import InteractiveValidation from './components/Validation/InteractiveValidation
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
 import { authService } from './services/auth';
 import LoginForm from './components/Common/LoginForm.jsx';
+import styles from './styles/Login.module.css';
 import './App.css';
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
+  const [loginError, setLoginError] = useState(null);
 
   useEffect(() => {
     checkAuthStatus();
@@ -47,13 +49,16 @@ function App() {
   const handleLogin = async (credentials) => {
     try {
       setLoading(true);
+      setLoginError(null);
       const { token, user: userData } = await authService.login(credentials);
       localStorage.setItem('veritas_token', token);
       setUser(userData);
       setIsAuthenticated(true);
       toast.success(`Welcome back, ${userData.username}!`);
     } catch (error) {
-      toast.error('Login failed: ' + error.message);
+      const errorMessage = error.message || 'Login failed. Please try again.';
+      setLoginError(errorMessage);
+      toast.error(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -76,27 +81,52 @@ function App() {
 
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-        <div className="sm:mx-auto sm:w-full sm:max-w-md">
-          <div className="text-center">
-            <h1 className="text-4xl font-extrabold text-gray-900">Veritas - Document Auditor</h1>
-            <p className="text-lg text-blue-600 font-semibold">Powered by Orbicle Labs </p>
-          </div>
-          <h2 className="mt-6 text-center text-2xl font-bold text-gray-900">
-            Sign in to your account
-          </h2>
-          <p className="mt-2 text-center text-sm text-gray-600">
-            Created with ❤️ by <a href="https://docrack.ai" className="font-medium text-blue-600 hover:text-blue-500">Orbicle Labs</a>
-          </p>
-        </div>
+      <>
+        <div className={styles.container}>
+          {/* Left Panel - Branding */}
+          <div className={styles.leftPanel}>
+            <div className={styles.brandSection}>
+              <div className={styles.logoContainer}>
+                <div className={styles.brandLogo}>VA</div>
+                <div className={styles.brandName}>
+                  <span className={styles.brandTitle}>Veritas AI</span>
+                  <span className={styles.brandSubtitle}>Enterprise Document Validation</span>
+                </div>
+              </div>
 
-        <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-          <div className="bg-white py-8 px-4 shadow-xl sm:rounded-lg sm:px-10">
-            <LoginForm onLogin={handleLogin} loading={loading} />
+              <div className={styles.features}>
+                <div className={styles.feature}>
+                  <div className={styles.featureIcon}>✓</div>
+                  <div className={styles.featureText}>
+                    <h3>AI-Powered Validation</h3>
+                    <p>Intelligent document analysis and verification using advanced AI</p>
+                  </div>
+                </div>
+                <div className={styles.feature}>
+                  <div className={styles.featureIcon}>✓</div>
+                  <div className={styles.featureText}>
+                    <h3>Automated Auditing</h3>
+                    <p>Comprehensive audit trails and detailed validation reports</p>
+                  </div>
+                </div>
+                <div className={styles.feature}>
+                  <div className={styles.featureIcon}>✓</div>
+                  <div className={styles.featureText}>
+                    <h3>Enterprise Security</h3>
+                    <p>Bank-grade security with compliance and data protection</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Panel - Form */}
+          <div className={styles.rightPanel}>
+            <LoginForm onLogin={handleLogin} loading={loading} error={loginError} />
           </div>
         </div>
         <Toaster position="top-right" />
-      </div>
+      </>
     );
   }
 
