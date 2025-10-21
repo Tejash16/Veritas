@@ -49,7 +49,7 @@ class PdfAnalysisService:
                 
                 # Extract high-quality page image with coordinates
                 page_data = await self._extract_page_with_coordinates(page, page_num + 1)
-                if len(page_data['extracted_values']) == 0:
+                if len(page_data.get('extracted_values', [])) == 0:
                     continue
                 page_analyses.append(page_data)
                 
