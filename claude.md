@@ -18,13 +18,15 @@ Veritas AI Auditor is an enterprise-grade AI-powered document validation system 
 ### Frontend
 - **Framework**: React 18.3.1
 - **Build Tool**: Vite 7.x
-- **Styling**: Tailwind CSS 3.4
+- **Styling**: Tailwind CSS 3.4 (PRIMARY - Use Tailwind for ALL styling)
 - **HTTP Client**: Axios 1.12.2
 - **Routing**: React Router DOM 7.x
 - **Notifications**: React Hot Toast
 - **Charts**: Chart.js with react-chartjs-2
 - **Icons**: Lucide React
 - **Drag & Drop**: React Dropzone
+
+**IMPORTANT**: This project uses Tailwind CSS exclusively for styling. Do NOT create CSS modules or separate CSS files. All styling should be done using Tailwind utility classes directly in JSX.
 
 ### Development Tools
 - **Linting**: ESLint 9.x with React plugins
@@ -109,19 +111,29 @@ veritas-dev/
    - Add comments for complex logic, but prefer self-documenting code
    - Handle errors gracefully with appropriate error messages
 
-2. **Security**
+2. **Responsive Design - MANDATORY**
+   - **CRITICAL**: Every UI component MUST be fully responsive and work seamlessly across all screen sizes
+   - Always test on multiple screen sizes: Mobile (320px+), Tablet (768px+), Desktop (1024px+), Large screens (1440px+)
+   - No horizontal scrolling on mobile devices (unless intentional for tables/carousels)
+   - Touch targets must be at least 44x44px on mobile devices
+   - Use CSS media queries, Tailwind responsive utilities, or CSS Grid/Flexbox for responsive layouts
+   - Mobile-first development approach: design for mobile, enhance for desktop
+
+3. **Security**
    - NEVER commit API keys, secrets, or credentials to version control
    - Always validate and sanitize user inputs
    - Use parameterized queries to prevent SQL injection
    - Implement proper authentication and authorization checks
    - Follow OWASP security best practices
 
-3. **Performance**
+4. **Performance**
    - Optimize database queries (avoid N+1 queries)
    - Use pagination for large datasets
    - Implement caching where appropriate
    - Use async/await for I/O operations
    - Monitor and log performance metrics
+   - Optimize images and assets for different screen sizes (use responsive images)
+   - Minimize bundle size for faster mobile loading
 
 ### Backend (Python/FastAPI)
 
@@ -199,11 +211,11 @@ veritas-dev/
 
 2. **Component Structure**
    ```jsx
-   // Import order: React, third-party, local components, styles
+   // Import order: React, third-party, local components
+   // NO style imports - use Tailwind classes directly in JSX
    import React, { useState, useEffect } from 'react';
    import axios from 'axios';
    import MyComponent from './MyComponent';
-   import './styles.css';
 
    function ComponentName({ prop1, prop2 }) {
      // Hooks at the top
@@ -259,16 +271,57 @@ veritas-dev/
    };
    ```
 
-5. **Styling with Tailwind**
-   - Use Tailwind utility classes for styling
-   - Create component classes in Tailwind config for reusable patterns
-   - Use responsive design utilities (sm:, md:, lg:, xl:)
+5. **Styling with Tailwind - MANDATORY**
+   - **CRITICAL**: Use Tailwind utility classes EXCLUSIVELY for all styling
+   - Do NOT create separate CSS files, CSS modules, or use inline styles
+   - **ALWAYS use Tailwind responsive utilities** (sm:, md:, lg:, xl:, 2xl:) to ensure components work on all screen sizes
+   - Extend Tailwind config for custom colors, spacing, or patterns when needed
    - Maintain consistent spacing and colors using Tailwind's design system
-   - Extract repeated patterns into components
+   - Extract repeated patterns into reusable React components
+   - **Example responsive patterns**:
+     ```jsx
+     // Mobile: full width, Desktop: half width
+     <div className="w-full md:w-1/2">
+
+     // Hidden on mobile, visible on desktop
+     <div className="hidden md:block">
+
+     // Smaller text on mobile, larger on desktop
+     <h1 className="text-xl md:text-2xl lg:text-3xl">
+
+     // Vertical stack on mobile, horizontal on desktop
+     <div className="flex flex-col md:flex-row gap-4">
+
+     // Gradient backgrounds
+     <div className="bg-gradient-to-br from-blue-600 to-blue-500">
+
+     // Hover effects
+     <button className="hover:bg-blue-700 active:scale-95 transition-all duration-200">
+
+     // Focus states for accessibility
+     <button className="focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2">
+     ```
+   - **Common Tailwind Patterns for Professional UI**:
+     ```jsx
+     // Professional input field
+     <input className="w-full px-4 py-3 border-[1.5px] border-gray-300 rounded-lg
+       focus:border-blue-600 focus:ring-4 focus:ring-blue-100 transition-all duration-200" />
+
+     // Professional button
+     <button className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white
+       font-semibold rounded-lg active:scale-95 transition-all duration-200" />
+
+     // Card container
+     <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm" />
+
+     // Centered layout
+     <div className="flex items-center justify-center min-h-screen" />
+     ```
 
 6. **UI/UX Design Standards - Professional Enterprise Look**
    - **Follow the Login Page Design as Reference**: Use the professional, clean, modern design pattern established in the login page as the standard for all UI components
-   - **CSS Modules for Complex Components**: Use CSS Modules (*.module.css) for component-specific styling to maintain encapsulation and avoid style conflicts
+   - **CRITICAL: Use Tailwind CSS ONLY**: All styling MUST be done using Tailwind utility classes directly in JSX components. Do NOT create CSS modules, separate CSS files, or use inline styles
+   - **Tailwind-First Approach**: Think in terms of Tailwind utility classes when designing components
    - **Professional Color Palette**:
      - Primary Blue: #2563eb (buttons, links, focus states)
      - Dark Blue: #1d4ed8 (hover states)
@@ -313,11 +366,44 @@ veritas-dev/
      - Loading spinners with rotation animation
      - Scale effects on button clicks
      - Avoid excessive or distracting animations
-   - **Responsive Design**:
-     - Mobile-first approach
-     - Breakpoints: 640px (sm), 768px (md), 1024px (lg), 1280px (xl)
-     - Hide complex elements on mobile, show simplified versions
-     - Ensure touch-friendly hit areas (minimum 44x44px)
+   - **Responsive Design - CRITICAL REQUIREMENT**:
+     - **ALL frontend components MUST be fully responsive and compatible with different screen sizes**
+     - **Test on multiple screen sizes**: Mobile (320px-640px), Tablet (640px-1024px), Desktop (1024px+), Large Desktop (1440px+)
+     - **Mobile-first approach**: Design for mobile first, then enhance for larger screens
+     - **Standard Breakpoints**:
+       - Small (sm): 640px - Mobile devices
+       - Medium (md): 768px - Tablets
+       - Large (lg): 1024px - Small laptops/desktops
+       - Extra Large (xl): 1280px - Large desktops
+       - 2XL: 1536px - Ultra-wide screens
+     - **Responsive Patterns**:
+       - Use flexbox and CSS Grid for fluid layouts
+       - Use percentage-based widths, not fixed pixels where possible
+       - Hide complex elements on mobile, show simplified versions
+       - Stack elements vertically on mobile, horizontally on desktop
+       - Reduce padding/margins proportionally on smaller screens
+     - **Typography Responsiveness**:
+       - Scale font sizes down for mobile (e.g., 28px title → 24px on mobile)
+       - Adjust line heights for better readability on small screens
+       - Ensure text remains readable at all screen sizes (minimum 14px for body text)
+     - **Touch-Friendly Design**:
+       - Minimum touch target size: 44x44px for all interactive elements
+       - Adequate spacing between clickable elements (at least 8px)
+       - Larger buttons on mobile vs desktop
+     - **Navigation Responsiveness**:
+       - Show full navigation on desktop
+       - Hide or collapse navigation on mobile (hamburger menu or simplified nav)
+       - Ensure logo remains visible at all sizes
+     - **Content Responsiveness**:
+       - Tables: Use horizontal scrolling or card layout on mobile
+       - Forms: Full-width inputs on mobile, constrained on desktop
+       - Images: Use responsive images with proper sizing
+       - Modals: Full-screen on mobile, centered dialog on desktop
+     - **Testing Requirements**:
+       - Test every component on Chrome DevTools device emulation
+       - Test on actual mobile devices when possible
+       - Verify no horizontal scrolling on mobile (except tables/specific cases)
+       - Ensure no content is cut off or inaccessible on any screen size
 
 7. **Error Handling & User Feedback**
    - **CRITICAL: Use Toast Notifications ONLY**
@@ -552,7 +638,9 @@ veritas-dev/
 
 3. **Before Committing**
    - Run linters (eslint for frontend)
-   - Test your changes
+   - Test your changes on multiple screen sizes (mobile, tablet, desktop)
+   - Test responsive design using Chrome DevTools device emulation
+   - Verify no horizontal scrolling on mobile
    - Update documentation if needed
    - Ensure no secrets are committed
 
@@ -573,9 +661,11 @@ veritas-dev/
 
 2. **Frontend**
    - Lazy load components and routes
-   - Optimize images and assets
+   - Optimize images and assets for different screen sizes
+   - Use responsive images (srcset, picture element)
    - Use virtual scrolling for large lists
-   - Minimize bundle size
+   - Minimize bundle size, especially for mobile users
+   - Test performance on mobile devices (slower networks, less powerful devices)
 
 3. **API**
    - Use async/await for I/O operations
