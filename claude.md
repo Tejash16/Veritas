@@ -266,13 +266,97 @@ veritas-dev/
    - Maintain consistent spacing and colors using Tailwind's design system
    - Extract repeated patterns into components
 
-6. **Error Handling**
-   - Use ErrorBoundary component to catch React errors
-   - Display user-friendly error messages
-   - Log errors for debugging
-   - Provide fallback UI for error states
+6. **UI/UX Design Standards - Professional Enterprise Look**
+   - **Follow the Login Page Design as Reference**: Use the professional, clean, modern design pattern established in the login page as the standard for all UI components
+   - **CSS Modules for Complex Components**: Use CSS Modules (*.module.css) for component-specific styling to maintain encapsulation and avoid style conflicts
+   - **Professional Color Palette**:
+     - Primary Blue: #2563eb (buttons, links, focus states)
+     - Dark Blue: #1d4ed8 (hover states)
+     - Neutral Grays: #111827 (text), #6b7280 (secondary text), #9ca3af (placeholders)
+     - Success: #10b981, Error: #ef4444, Warning: #f59e0b
+     - Backgrounds: #ffffff (cards), #fafafa (page background)
+   - **Typography**:
+     - Use system fonts: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', 'Roboto', 'Helvetica Neue', sans-serif
+     - Font weights: 400 (normal), 500 (medium), 600 (semi-bold), 700 (bold)
+     - Font sizes: Use consistent scale (13px, 14px, 15px, 18px, 24px, 28px)
+     - Letter spacing: -0.02em for large headings
+   - **Spacing & Layout**:
+     - Consistent padding and margins (8px, 12px, 16px, 20px, 24px, 32px, 60px)
+     - Use flexbox and grid for layouts
+     - Maintain generous whitespace for breathing room
+   - **Form Elements**:
+     - Input padding: 12px vertical, 16px horizontal, with icon spacing 46-52px left
+     - Border radius: 8px for inputs, buttons, cards; 12px for larger containers
+     - Border: 1.5px solid with subtle colors (#d1d5db)
+     - Focus states: Border color change + subtle box-shadow (0 0 0 3px rgba(37, 99, 235, 0.1))
+     - Hover states: Smooth transitions (0.2s) on all interactive elements
+   - **Buttons**:
+     - Primary button: Blue background (#2563eb), white text, 8px border-radius
+     - Padding: 12px 24px
+     - Hover: Darker blue (#1d4ed8)
+     - Active: Slight scale down (scale(0.98))
+     - Disabled: 0.6 opacity with not-allowed cursor
+   - **Icons**:
+     - Use Lucide React for consistent icon set
+     - Standard sizes: 18px for inputs, 20px-24px for buttons/UI elements
+     - Icon color: #6b7280 (neutral), changes with focus/error/success states
+   - **Cards & Containers**:
+     - White background (#ffffff) with subtle shadows
+     - Border-radius: 8px-12px
+     - Border: 1px solid #e5e7eb for subtle separation
+   - **Loading States**:
+     - Use spinner animations for async operations
+     - Show loading text alongside spinners
+     - Disable interactive elements during loading
+   - **Animations**:
+     - Subtle, smooth transitions (0.2s ease)
+     - Loading spinners with rotation animation
+     - Scale effects on button clicks
+     - Avoid excessive or distracting animations
+   - **Responsive Design**:
+     - Mobile-first approach
+     - Breakpoints: 640px (sm), 768px (md), 1024px (lg), 1280px (xl)
+     - Hide complex elements on mobile, show simplified versions
+     - Ensure touch-friendly hit areas (minimum 44x44px)
 
-7. **Performance**
+7. **Error Handling & User Feedback**
+   - **CRITICAL: Use Toast Notifications ONLY**
+     - ALL error messages MUST be shown using React Hot Toast, not inline in the UI
+     - ALL success messages MUST be shown using React Hot Toast, not inline in the UI
+     - Do NOT display error/success messages between UI elements or as inline components
+     - The only exception is form field validation errors (shown directly below input fields)
+   - **Toast Configuration**:
+     ```jsx
+     import { toast } from 'react-hot-toast';
+
+     // Success
+     toast.success('Operation completed successfully');
+
+     // Error
+     toast.error('Operation failed. Please try again.');
+
+     // Loading
+     const loadingToast = toast.loading('Processing...');
+     // Later dismiss: toast.dismiss(loadingToast);
+     ```
+   - **Error Handling Pattern**:
+     ```jsx
+     try {
+       setLoading(true);
+       await apiService.performAction();
+       toast.success('Action completed successfully');
+     } catch (error) {
+       toast.error(error.message || 'Action failed');
+       console.error('Error details:', error);
+     } finally {
+       setLoading(false);
+     }
+     ```
+   - Use ErrorBoundary component to catch React errors
+   - Log errors to console for debugging
+   - Provide loading states while async operations are in progress
+
+8. **Performance**
    - Use React.memo for expensive components
    - Implement proper dependency arrays in useEffect
    - Lazy load components when appropriate
@@ -437,9 +521,10 @@ veritas-dev/
 ### Error Handling Pattern
 1. Try-catch in async functions
 2. Log errors with context
-3. Show user-friendly messages via toast
-4. Provide fallback UI when appropriate
+3. **Show user-friendly messages via toast ONLY** (never inline in the UI)
+4. Provide loading states for async operations
 5. Track errors for monitoring
+6. Form validation errors are the ONLY exception - show them below the specific input field
 
 ## Development Workflow
 
