@@ -147,198 +147,260 @@ const EnhancedFileUpload = () => {
 
   return (
     <>
-      {/* Full Screen Loading Overlay */}
+      {/* Processing Overlay */}
       {processing && (
-        <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-8 shadow-2xl flex flex-col items-center space-y-4">
+        <div className="fixed inset-0 bg-white/98 backdrop-blur flex items-center justify-center z-50 p-4">
+          <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-sm w-full">
             <LoadingSpinner size="xl" />
-            <p className="text-2xl font-semibold text-gray-900">Extracting Values</p>
-            <p className="text-sm text-gray-500">Please wait while we process your documents...</p>
+            <div className="text-center space-y-2">
+              <p className="text-lg font-semibold text-gray-900">Processing</p>
+              <p className="text-sm text-gray-600">Analyzing documents. Please wait...</p>
+            </div>
           </div>
         </div>
       )}
 
-      <div className="max-w-6xl mx-auto space-y-8">
-        {/* Enhanced Header */}
-        <div className="text-center">
-          <div className="flex items-center justify-center mb-4">
-            <Brain className="h-12 w-12 text-blue-600 mr-4" />
-            <div>
-              <h1 className="text-4xl font-bold text-gray-900">Veritas AI Auditor</h1>
-              <p className="text-xl text-blue-600 font-medium">Direct Value Validation Edition</p>
+      <div className="min-h-screen bg-white">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+          {/* Header */}
+          <div className="mb-12">
+            <div className="border-l-4 border-blue-600 pl-6 mb-8">
+              <h1 className="text-2xl sm:text-3xl font-semibold text-gray-900 tracking-tight mb-2">
+                Document Upload & Validation
+              </h1>
+              <p className="text-sm text-gray-600">
+                Upload your presentation and source files for automated validation
+              </p>
             </div>
           </div>
-          <p className="text-lg text-gray-600 max-w-3xl mx-auto">
-            Advanced enterprise presentation validation with <strong>100% coverage</strong> -
-            validate ALL extracted values directly without mapping bottlenecks
-          </p>
-        </div>
 
-        {/* Upload Zone - Larger */}
-        <div
-          {...getRootProps()}
-          className={`relative border-2 border-dashed rounded-xl p-16 text-center cursor-pointer transition-all duration-300 ${isDragActive
-            ? 'border-blue-500 bg-blue-50 scale-102'
-            : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-            } ${(uploading || processing || (hasPDF && hasExcel)) ? 'pointer-events-none opacity-50' : ''}`}
-        >
-          <input {...getInputProps()} />
-          {uploading ? (
-            <LoadingSpinner size="xl" text="Uploading files..." />
-          ) : showList.length > 0 ? (
-            <div className="space-y-6">
-              <div className="flex justify-center">
-                <CheckCircle className="h-16 w-16 text-green-500" />
-              </div>
-              <div>
-                <p className="text-2xl font-medium text-gray-900">
-                  {hasPDF && hasExcel ? 'Files uploaded successfully' : 'File selected'}
-                </p>
-                <p className="text-lg text-gray-500 mt-3">
-                  {hasPDF && hasExcel
-                    ? 'Click "Start" to continue or "Clear All" to pick different files'
-                    : 'Add the remaining PDF/Excel to continue'}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <div className="flex justify-center">
-                <Upload className="h-16 w-16 text-gray-400" />
-              </div>
-              <div>
-                <p className="text-2xl font-medium text-gray-900">
-                  {isDragActive ? 'Drop files here' : 'Drag & drop your files'}
-                </p>
-                <p className="text-lg text-gray-500 mt-3">
-                  or click to select files
-                </p>
-              </div>
-              <div className="bg-blue-50 rounded-lg p-6 max-w-md mx-auto">
-                <p className="text-base text-blue-800 font-medium">Requirements:</p>
-                <ul className="text-base text-blue-700 mt-2 space-y-2">
-                  <li>• Exactly one PDF presentation file</li>
-                  <li>• Exactly one Excel source file</li>
-                </ul>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Enhanced Uploaded Files List */}
-        {showList.length > 0 && (
-          <div className="bg-white shadow-lg rounded-xl overflow-hidden">
-            <div className="bg-gradient-to-r from-blue-500 to-green-600 px-6 py-4">
-              <h3 className="text-lg font-semibold text-white">
-                Uploaded Files ({showList.length})
-              </h3>
+          {/* Upload Section */}
+          <div className="bg-gray-50 border border-gray-200 rounded-lg">
+            {/* Section Header */}
+            <div className="px-6 py-4 border-b border-gray-200 bg-white">
+              <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">File Upload</h2>
             </div>
 
-            <div className="p-6 space-y-4">
-              {showList.map((file) => (
-                <div key={file.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border border-gray-200 hover:border-gray-300 transition-colors">
-                  <div className="flex items-center space-x-4">
-                    <div className={`p-3 rounded-lg ${file.document_type === 'pdf'
-                      ? 'bg-red-100 text-red-600'
-                      : 'bg-green-100 text-green-600'
-                      }`}>
-                      {file.document_type === 'pdf' ? (
-                        <FileText className="h-8 w-8" />
-                      ) : (
-                        <Table className="h-8 w-8" />
-                      )}
+            {/* Upload Zone */}
+            <div className="p-6">
+              <div
+                {...getRootProps()}
+                className={`border-2 border-dashed rounded-lg p-12 text-center cursor-pointer transition-all duration-150 ${isDragActive
+                  ? 'border-blue-600 bg-blue-50'
+                  : 'border-gray-300 bg-white hover:border-blue-400'
+                  } ${(uploading || processing || (hasPDF && hasExcel)) ? 'pointer-events-none opacity-50' : ''}`}
+              >
+                <input {...getInputProps()} />
+                {uploading ? (
+                  <div className="py-6">
+                    <LoadingSpinner size="xl" text="Uploading..." />
+                  </div>
+                ) : showList.length > 0 ? (
+                  <div className="space-y-3">
+                    <div className="inline-flex items-center justify-center w-12 h-12 bg-green-100 rounded-lg">
+                      <CheckCircle className="h-6 w-6 text-green-700" />
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-gray-900">{file.filename}</p>
-                      <p className="text-xs text-gray-500">
-                        {(((file.file_size ?? 0) / 1024 / 1024).toFixed(2))} MB • {file.document_type.toUpperCase()}
+                      <p className="text-base font-medium text-gray-900 mb-1">
+                        {hasPDF && hasExcel ? 'Files Ready' : 'File Uploaded'}
                       </p>
-                      <div className="flex items-center mt-1">
-                        <div className="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
-                        <span className="text-xs text-green-600 font-medium">Ready for direct validation</span>
+                      <p className="text-sm text-gray-600">
+                        {hasPDF && hasExcel
+                          ? 'All required files uploaded. Review below and start analysis.'
+                          : 'Upload the remaining file to proceed.'}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="inline-flex items-center justify-center w-12 h-12 bg-gray-100 rounded-lg">
+                      <Upload className="h-6 w-6 text-gray-600" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-base font-medium text-gray-900">
+                        {isDragActive ? 'Drop files here' : 'Select files to upload'}
+                      </p>
+                      <p className="text-sm text-gray-500">
+                        Drag and drop or click to browse
+                      </p>
+                    </div>
+                    <div className="pt-4 mt-4 border-t border-gray-200">
+                      <div className="flex items-center justify-center gap-6 text-xs text-gray-600">
+                        <div className="flex items-center gap-1.5">
+                          <FileText className="h-3.5 w-3.5 text-red-600" />
+                          <span>PDF Presentation</span>
+                        </div>
+                        <div className="w-px h-4 bg-gray-300"></div>
+                        <div className="flex items-center gap-1.5">
+                          <Table className="h-3.5 w-3.5 text-green-600" />
+                          <span>Excel Spreadsheet</span>
+                        </div>
                       </div>
                     </div>
                   </div>
+                )}
+              </div>
+            </div>
+          </div>
 
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-6 w-6 text-green-500" />
-                    <button
-                      onClick={() => removeFile(file.id)}
-                      className="text-gray-400 hover:text-red-500 transition-colors"
-                      disabled={processing}
-                    >
-                      <X className="h-5 w-5" />
-                    </button>
+          {/* Uploaded Files */}
+          {showList.length > 0 && (
+            <div className="mt-8 bg-gray-50 border border-gray-200 rounded-lg">
+              <div className="px-6 py-4 border-b border-gray-200 bg-white">
+                <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Uploaded Documents</h2>
+              </div>
+
+              <div className="divide-y divide-gray-200 bg-white">
+                {showList.map((file) => (
+                  <div key={file.id} className="px-6 py-4 hover:bg-gray-50/50 transition-colors duration-100">
+                    <div className="flex items-center gap-4">
+                      {/* File Icon */}
+                      <div className={`flex-shrink-0 p-2 rounded ${file.document_type === 'pdf'
+                        ? 'bg-red-50'
+                        : 'bg-green-50'
+                        }`}>
+                        {file.document_type === 'pdf' ? (
+                          <FileText className="h-5 w-5 text-red-600" />
+                        ) : (
+                          <Table className="h-5 w-5 text-green-600" />
+                        )}
+                      </div>
+
+                      {/* File Info */}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate mb-1">{file.filename}</p>
+                        <div className="flex items-center gap-4 text-xs text-gray-500">
+                          <span>{(((file.file_size ?? 0) / 1024 / 1024).toFixed(2))} MB</span>
+                          <span className="w-px h-3 bg-gray-300"></span>
+                          <span className="uppercase">{file.document_type}</span>
+                          <span className="w-px h-3 bg-gray-300"></span>
+                          <span className="inline-flex items-center gap-1.5 text-green-700 font-medium">
+                            <div className="w-1.5 h-1.5 bg-green-600 rounded-full"></div>
+                            Ready
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Remove Button */}
+                      <button
+                        onClick={() => removeFile(file.id)}
+                        className="flex-shrink-0 p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors duration-150 disabled:opacity-40"
+                        disabled={processing}
+                        aria-label="Remove file"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Actions */}
+          {(hasPDF || hasExcel) && (
+            <div className="mt-8 pb-8 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 border-t border-gray-200 pt-6">
+              <button
+                onClick={() => {
+                  setStaged({ pdf: null, excel: null });
+                  setUploadedFiles([]);
+                  setSessionId(null);
+                }}
+                disabled={processing}
+                className="w-full sm:w-auto px-5 py-2.5 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
+              >
+                Clear Files
+              </button>
+
+              <button
+                onClick={startComprehensiveProcessing}
+                disabled={processing || uploading || !hasPDF || !hasExcel}
+                className="w-full sm:w-auto px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 transition-colors duration-150"
+              >
+                <span>Start Validation Analysis</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Process Overview */}
+          <div className="mt-16 border-t border-gray-200 pt-12">
+            <div className="mb-8">
+              <h3 className="text-lg font-semibold text-gray-900 mb-2">Validation Process</h3>
+              <p className="text-sm text-gray-600">Automated document validation in four steps</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-8">
+              {/* Step 1 */}
+              <div className="flex gap-4">
+                <div className="flex-shrink-0">
+                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
+                    <span className="text-white text-sm font-semibold">1</span>
                   </div>
                 </div>
-              ))}
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Data Extraction</h4>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    AI extracts all numerical values and data points from both documents with full context
+                  </p>
+                </div>
+              </div>
+
+              {/* Step 2 */}
+              <div className="flex gap-4">
+                <div className="flex-shrink-0">
+                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
+                    <span className="text-white text-sm font-semibold">2</span>
+                  </div>
+                </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Cross-Reference Analysis</h4>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    System validates extracted values against source data to identify discrepancies
+                  </p>
+                </div>
+              </div>
+
+              {/* Step 3 */}
+              <div className="flex gap-4">
+                <div className="flex-shrink-0">
+                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
+                    <span className="text-white text-sm font-semibold">3</span>
+                  </div>
+                </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Review & Verification</h4>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    Review flagged items and verify AI findings through an interactive interface
+                  </p>
+                </div>
+              </div>
+
+              {/* Step 4 */}
+              <div className="flex gap-4">
+                <div className="flex-shrink-0">
+                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
+                    <span className="text-white text-sm font-semibold">4</span>
+                  </div>
+                </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Excel Viewer & Reports</h4>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    View validation results alongside your spreadsheet with interactive source cell navigation.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
-        )}
 
-        {/* Enhanced Action Buttons */}
-        {(hasPDF || hasExcel) && (
-          <div className="flex justify-center space-x-4">
-            <button
-              onClick={() => {
-                setStaged({ pdf: null, excel: null });
-                setUploadedFiles([]);
-                setSessionId(null);
-              }}
-              disabled={processing}
-              className="px-8 py-3 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-            >
-              Clear All
-            </button>
-
-            <button
-              onClick={startComprehensiveProcessing}
-              disabled={processing || uploading || !hasPDF || !hasExcel}
-              className="px-8 py-3 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-green-600 hover:from-blue-700 hover:to-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center transition-all transform hover:scale-105"
-            >
-              Start Direct Validation Analysis
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Enhanced Instructions */}
-        <div className="bg-gradient-to-r from-blue-50 to-green-50 border border-blue-200 rounded-xl p-8">
-          <h3 className="text-xl font-semibold text-blue-900 mb-4 flex items-center justify-center">
-            <Zap className="h-6 w-6 mr-2" />
-            Direct Validation Approach
-          </h3>
-          <div className="grid md:grid-cols-2 gap-6">
-            <div className="space-y-8 mt-4">
-              <div className="flex items-start space-x-3">
-                <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center text-white text-sm font-bold">1</div>
-                <div>
-                  <h4 className="font-medium text-blue-900">Comprehensive Extraction</h4>
-                  <p className="text-sm text-blue-800">Gemini 2.5 Pro extracts ALL values from PDF and Excel with complete business context</p>
-                </div>
+          {/* Footer */}
+          <div className="mt-16 pt-8 border-t border-gray-200">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-6 text-xs text-gray-500">
+              <div className="flex items-center gap-2">
+                <Brain className="h-3.5 w-3.5" />
+                <span>Powered by Orbicle Labs Pvt. Ltd.</span>
               </div>
-              <div className="flex items-start space-x-3">
-                <div className="w-8 h-8 bg-purple-500 rounded-full flex items-center justify-center text-white text-sm font-bold">2</div>
-                <div>
-                  <h4 className="font-medium text-purple-900">100% Coverage Audit</h4>
-                  <p className="text-sm text-purple-800">AI audits ALL extracted values against each other for comprehensive validation</p>
-                </div>
-              </div>
-            </div>
-            <div className="space-y-4">
-              <div className="bg-white rounded-lg p-4 border border-blue-200">
-                <div className="flex items-center text-blue-600 text-sm font-medium mb-1">
-                  <Brain className="h-4 w-4 mr-1" />
-                  Powered by Orbicle Labs Pvt. Ltd.
-                </div>
-                <p className="text-xs text-blue-700">Advanced computer vision and business intelligence for enterprise-grade accuracy</p>
-              </div>
-              <div className="bg-white rounded-lg p-4 border border-purple-200">
-                <div className="flex items-center text-purple-600 text-sm font-medium mb-1">
-                  <Users className="h-4 w-4 mr-1" />
-                  Human Auditor Workflow
-                </div>
-                <p className="text-xs text-purple-700">Follows real auditor process: validate extractions first, then compare everything</p>
+              <div className="flex items-center gap-2">
               </div>
             </div>
           </div>
