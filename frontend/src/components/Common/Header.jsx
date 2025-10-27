@@ -1,30 +1,39 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, User, Home, BarChart3 } from 'lucide-react';
+import { LogOut, User, Upload } from 'lucide-react';
 
 const Header = ({ user, onLogout }) => {
   const navigate = useNavigate();
   const location = useLocation();
 
   const navigationItems = [
-    { path: '/dashboard', label: 'Dashboard', icon: BarChart3 }
+    { path: '/upload', label: 'Upload', icon: Upload },
   ];
 
   return (
-    <header className="bg-white shadow-sm border-b border-gray-200">
+    <header className="sticky top-0 z-50 bg-white border-b border-gray-200 shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
+        <div className="flex justify-between items-center h-14 sm:h-16">
           {/* Logo and Navigation */}
-          <div className="flex items-center space-x-8">
+          <div className="flex items-center gap-6 md:gap-10">
+            {/* Logo */}
             <button
               onClick={() => navigate('/')}
-              className="flex items-center space-x-2 text-xl font-bold text-blue-600"
+              className="flex items-center gap-2 sm:gap-3 hover:opacity-80 transition-opacity duration-200 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 rounded-lg"
+              aria-label="Go to home"
             >
-              <Home className="h-6 w-6" />
-              <span>Veritas AI Auditor</span>
+              <div className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-blue-600 to-blue-500 rounded-lg flex items-center justify-center text-white text-base sm:text-lg font-bold">
+                VA
+              </div>
+              <div className="hidden sm:flex flex-col">
+                <span className="text-base sm:text-lg font-semibold text-gray-900 tracking-tight leading-tight">
+                  Veritas AI
+                </span>
+              </div>
             </button>
 
-            <nav className="hidden md:flex space-x-4">
+            {/* Navigation */}
+            <nav className="hidden md:flex gap-2">
               {navigationItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname.startsWith(item.path);
@@ -33,12 +42,14 @@ const Header = ({ user, onLogout }) => {
                   <button
                     key={item.path}
                     onClick={() => navigate(item.path)}
-                    className={`flex items-center space-x-1 px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive
-                        ? 'text-blue-600 bg-blue-50'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2
+                      ${isActive
+                        ? 'bg-blue-50 text-blue-600'
+                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
                       }`}
+                    aria-label={`Navigate to ${item.label}`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon className="w-[18px] h-[18px]" />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -47,23 +58,31 @@ const Header = ({ user, onLogout }) => {
           </div>
 
           {/* User Menu */}
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center gap-2 sm:gap-4">
             {user && (
-              <div className="flex items-center space-x-3">
-                <div className="flex items-center space-x-2 text-sm">
-                  <User className="h-4 w-4 text-gray-400" />
-                  <span className="text-gray-700">{user.username}</span>
-                  {/* <span className="text-xs text-gray-500">({user.role})</span> */}
+              <>
+                {/* User Info */}
+                <div className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 py-1.5 sm:py-2 bg-gray-50 border border-gray-200 rounded-lg">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 bg-gradient-to-br from-blue-600 to-blue-500 rounded-md flex items-center justify-center">
+                    <User className="w-4 h-4 text-white" />
+                  </div>
+                  <div className="hidden sm:flex flex-col">
+                    <span className="text-sm font-semibold text-gray-900 leading-tight">
+                      {user.username.substring(0, 10)}
+                    </span>
+                  </div>
                 </div>
 
+                {/* Logout Button */}
                 <button
                   onClick={onLogout}
-                  className="flex items-center space-x-1 px-3 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50 rounded-md transition-colors"
+                  className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-white border-[1.5px] border-gray-300 hover:bg-red-50 hover:border-red-500 hover:text-red-600 rounded-lg text-sm font-semibold text-gray-600 transition-all duration-200 active:scale-95 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
+                  aria-label="Logout"
                 >
-                  <LogOut className="h-4 w-4" />
-                  <span>Logout</span>
+                  <LogOut className="w-[18px] h-[18px]" />
+                  <span className="hidden sm:inline">Logout</span>
                 </button>
-              </div>
+              </>
             )}
           </div>
         </div>

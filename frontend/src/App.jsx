@@ -10,7 +10,6 @@ import InteractiveValidation from './components/Validation/InteractiveValidation
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
 import { authService } from './services/auth';
 import LoginForm from './components/Common/LoginForm.jsx';
-import styles from './styles/Login.module.css';
 import './App.css';
 
 function App() {
@@ -82,38 +81,58 @@ function App() {
   if (!isAuthenticated) {
     return (
       <>
-        <div className={styles.container}>
+        <div className="flex min-h-screen w-full bg-white overflow-hidden">
           {/* Left Panel - Branding */}
-          <div className={styles.leftPanel}>
-            <div className={styles.brandSection}>
-              <div className={styles.logoContainer}>
-                <div className={styles.brandLogo}>VA</div>
-                <div className={styles.brandName}>
-                  <span className={styles.brandTitle}>Veritas AI</span>
-                  <span className={styles.brandSubtitle}>Enterprise Document Validation</span>
+          <div className="hidden lg:flex flex-1 bg-gradient-to-br from-blue-900 via-blue-600 to-blue-400 items-center justify-center p-12 xl:p-16 relative overflow-hidden">
+            {/* Decorative circles */}
+            <div className="absolute -top-1/2 -right-1/4 w-[500px] h-[500px] bg-white/10 rounded-full pointer-events-none"></div>
+            <div className="absolute -bottom-1/3 -left-1/6 w-[400px] h-[400px] bg-white/8 rounded-full pointer-events-none"></div>
+
+            <div className="max-w-lg w-full z-10">
+              {/* Logo */}
+              <div className="flex items-center gap-4 mb-12 xl:mb-16">
+                <div className="w-14 h-14 bg-white/15 backdrop-blur-lg border-2 border-white/30 rounded-xl flex items-center justify-center text-2xl font-bold text-white">
+                  VA
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-3xl font-bold text-white tracking-tight">Veritas AI</span>
+                  <span className="text-sm text-white/80 font-medium">Enterprise Document Validation</span>
                 </div>
               </div>
 
-              <div className={styles.features}>
-                <div className={styles.feature}>
-                  <div className={styles.featureIcon}>✓</div>
-                  <div className={styles.featureText}>
-                    <h3>AI-Powered Validation</h3>
-                    <p>Intelligent document analysis and verification using advanced AI</p>
+              {/* Features */}
+              <div className="flex flex-col gap-8">
+                <div className="flex gap-4">
+                  <div className="w-8 h-8 bg-white/15 rounded-lg flex items-center justify-center text-white text-lg font-semibold flex-shrink-0">
+                    ✓
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white mb-1.5">AI-Powered Validation</h3>
+                    <p className="text-sm text-white/80 leading-relaxed">
+                      Intelligent document analysis and verification using advanced AI
+                    </p>
                   </div>
                 </div>
-                <div className={styles.feature}>
-                  <div className={styles.featureIcon}>✓</div>
-                  <div className={styles.featureText}>
-                    <h3>Automated Auditing</h3>
-                    <p>Comprehensive audit trails and detailed validation reports</p>
+                <div className="flex gap-4">
+                  <div className="w-8 h-8 bg-white/15 rounded-lg flex items-center justify-center text-white text-lg font-semibold flex-shrink-0">
+                    ✓
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white mb-1.5">Automated Auditing</h3>
+                    <p className="text-sm text-white/80 leading-relaxed">
+                      Comprehensive audit trails and detailed validation reports
+                    </p>
                   </div>
                 </div>
-                <div className={styles.feature}>
-                  <div className={styles.featureIcon}>✓</div>
-                  <div className={styles.featureText}>
-                    <h3>Enterprise Security</h3>
-                    <p>Bank-grade security with compliance and data protection</p>
+                <div className="flex gap-4">
+                  <div className="w-8 h-8 bg-white/15 rounded-lg flex items-center justify-center text-white text-lg font-semibold flex-shrink-0">
+                    ✓
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white mb-1.5">Enterprise Security</h3>
+                    <p className="text-sm text-white/80 leading-relaxed">
+                      Bank-grade security with compliance and data protection
+                    </p>
                   </div>
                 </div>
               </div>
@@ -121,7 +140,7 @@ function App() {
           </div>
 
           {/* Right Panel - Form */}
-          <div className={styles.rightPanel}>
+          <div className="flex flex-1 items-center justify-center p-6 sm:p-8 lg:p-12 bg-gray-50 overflow-y-auto">
             <LoginForm onLogin={handleLogin} loading={loading} error={loginError} />
           </div>
         </div>
