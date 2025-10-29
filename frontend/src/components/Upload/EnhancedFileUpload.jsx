@@ -161,7 +161,7 @@ const EnhancedFileUpload = () => {
       )}
 
       <div className="min-h-screen bg-white">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
           {/* Header */}
           <div className="mb-12">
             <div className="border-l-4 border-blue-600 pl-6 mb-8">

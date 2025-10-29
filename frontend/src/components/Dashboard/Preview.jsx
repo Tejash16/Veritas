@@ -495,15 +495,16 @@ const Preview = ({ preview, sessionId }) => {
       </div>
 
         {/* RIGHT PANEL: Excel Viewer */}
-        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
           {excelFileId && activeSheetToShow ? (
-            <ExcelViewer
-              fileId={excelFileId}
-              activeSheet={activeSheetToShow}
-              highlightedCells={highlightedCellsToShow}
-              height={600}
-              width={window.innerWidth - 500}
-            />
+            <div className="flex-1 w-full">
+              <ExcelViewer
+                fileId={excelFileId}
+                activeSheet={activeSheetToShow}
+                highlightedCells={highlightedCellsToShow}
+                height={600}
+              />
+            </div>
           ) : (
             <div className="flex items-center justify-center h-full min-h-[400px] bg-gradient-to-br from-white to-gray-50">
               <div className="text-center">
