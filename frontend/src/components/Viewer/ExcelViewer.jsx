@@ -1,7 +1,7 @@
 // src/components/Viewer/ExcelViewer.jsx
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { FixedSizeGrid as Grid } from "react-window";
-import { ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from "lucide-react";
+import { ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Table2 } from "lucide-react";
 import { getExcelMeta } from "../../services/api";
 import { useExcelTiles } from "../../hooks/useExcelTiles";
 
@@ -238,9 +238,12 @@ export default function ExcelViewer({
 
   if (loading) {
     return (
-      <div className="flex flex-col border rounded-xl overflow-hidden bg-white h-full">
-        <div className="flex items-center justify-center flex-1">
-          <div className="text-gray-500">Loading Excel data...</div>
+      <div className="flex flex-col bg-white h-full">
+        <div className="flex items-center justify-center flex-1 min-h-[400px]">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
+            <p className="text-sm text-gray-600">Loading Excel data...</p>
+          </div>
         </div>
       </div>
     );
@@ -248,9 +251,12 @@ export default function ExcelViewer({
 
   if (error) {
     return (
-      <div className="flex flex-col border rounded-xl overflow-hidden bg-white h-full">
-        <div className="flex items-center justify-center flex-1">
-          <div className="text-red-500">{error}</div>
+      <div className="flex flex-col bg-white h-full">
+        <div className="flex items-center justify-center flex-1 min-h-[400px]">
+          <div className="text-center">
+            <p className="text-sm text-red-600 font-semibold">{error}</p>
+            <p className="text-xs text-gray-500 mt-2">Please try refreshing or selecting a different file</p>
+          </div>
         </div>
       </div>
     );
@@ -260,30 +266,51 @@ export default function ExcelViewer({
   const gridWidth = width - HEADER_SIZE;
 
   return (
-    <div className="flex flex-col border rounded-xl overflow-hidden bg-white shadow-sm" style={{ height, overflow: 'hidden' }}>
-      {/* Header with zoom controls only */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b bg-gray-50">
-        <div className="flex items-center gap-2">
-          <div className="text-sm font-medium text-gray-700 flex items-center gap-x-4">Excel Viewer
-            {highlightedCells.length > 0 && (
-              <div className="text-xs text-gray-500 font-mono pt-1">
-                |    {highlightedCells.map(c => `${c.cell}`).join(', ')}
+    <div className="flex flex-col bg-white overflow-hidden" style={{ height, overflow: 'hidden' }}>
+      {/* Header with zoom controls */}
+      <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <div className="flex-shrink-0 w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center">
+              <Table2 className="h-4 w-4 text-green-600" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-gray-900 uppercase tracking-wide">
+                Excel Source
               </div>
-            )}
+              {highlightedCells.length > 0 && (
+                <div className="text-xs text-gray-600 font-mono">
+                  {highlightedCells.map(c => `${c.cell}`).join(', ')}
+                </div>
+              )}
+            </div>
           </div>
-
         </div>
 
-        <div className="flex items-center gap-1">
-          <button onClick={handleZoomOut} className="p-1.5 hover:bg-gray-200 rounded transition">
-            <ZoomOut className="h-4 w-4 text-gray-600" />
-          </button>
-          <button onClick={handleZoomReset} className="px-2 py-1 hover:bg-gray-200 rounded text-xs font-medium text-gray-700 transition min-w-[45px]">
-            {zoom}%
-          </button>
-          <button onClick={handleZoomIn} className="p-1.5 hover:bg-gray-200 rounded transition">
-            <ZoomIn className="h-4 w-4 text-gray-600" />
-          </button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-lg p-1">
+            <button
+              onClick={handleZoomOut}
+              className="p-1.5 hover:bg-gray-100 rounded-md transition-colors duration-150"
+              title="Zoom out"
+            >
+              <ZoomOut className="h-4 w-4 text-gray-600" />
+            </button>
+            <button
+              onClick={handleZoomReset}
+              className="px-3 py-1.5 hover:bg-gray-100 rounded-md text-xs font-semibold text-gray-700 transition-colors duration-150 min-w-[50px]"
+              title="Reset zoom"
+            >
+              {zoom}%
+            </button>
+            <button
+              onClick={handleZoomIn}
+              className="p-1.5 hover:bg-gray-100 rounded-md transition-colors duration-150"
+              title="Zoom in"
+            >
+              <ZoomIn className="h-4 w-4 text-gray-600" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -332,32 +359,34 @@ export default function ExcelViewer({
         </div>
       </div>
 
-      {/* Footer with sheet tabs - Excel-like design */}
-      <div className="border-t bg-white" style={{ height: FOOTER_HEIGHT, borderTop: '1px solid #d1d5db' }}>
-        <div className="flex items-center h-full px-1" style={{ backgroundColor: '#f9fafb' }}>
+      {/* Footer with sheet tabs */}
+      <div className="border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white" style={{ height: FOOTER_HEIGHT }}>
+        <div className="flex items-center h-full px-4">
           {/* Navigation arrows */}
-          <button
-            onClick={() => scrollSheetTabs('left')}
-            className="p-1 hover:bg-gray-200 rounded transition mr-0.5"
-            title="Scroll left"
-          >
-            <ChevronLeft className="h-3.5 w-3.5 text-gray-500" />
-          </button>
-          <button
-            onClick={() => scrollSheetTabs('right')}
-            className="p-1 hover:bg-gray-200 rounded transition mr-1"
-            title="Scroll right"
-          >
-            <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
-          </button>
+          <div className="flex items-center gap-1 mr-3">
+            <button
+              onClick={() => scrollSheetTabs('left')}
+              className="p-1.5 hover:bg-white hover:shadow-sm rounded-md transition-all duration-150 border border-transparent hover:border-gray-200"
+              title="Scroll left"
+            >
+              <ChevronLeft className="h-3.5 w-3.5 text-gray-600" />
+            </button>
+            <button
+              onClick={() => scrollSheetTabs('right')}
+              className="p-1.5 hover:bg-white hover:shadow-sm rounded-md transition-all duration-150 border border-transparent hover:border-gray-200"
+              title="Scroll right"
+            >
+              <ChevronRight className="h-3.5 w-3.5 text-gray-600" />
+            </button>
+          </div>
 
           {/* Vertical separator */}
-          <div className="h-5 w-px bg-gray-300 mr-2"></div>
+          <div className="h-6 w-px bg-gray-300 mr-3"></div>
 
           {/* Sheet tabs container */}
           <div
             ref={sheetContainerRef}
-            className="flex-1 flex gap-px overflow-x-auto scrollbar-hide"
+            className="flex-1 flex gap-1 overflow-x-auto scrollbar-hide"
             style={{
               scrollBehavior: 'smooth',
               scrollbarWidth: 'none',
@@ -374,17 +403,10 @@ export default function ExcelViewer({
                   clearCache();
                   onSheetChange?.(s.name);
                 }}
-                className={`px-3 py-1 text-xs whitespace-nowrap transition border border-gray-300 ${s.name === sheet
-                    ? "bg-white text-gray-900 font-semibold border-b-white z-10"
-                    : "bg-gray-50 text-gray-700 hover:bg-gray-100 border-b-gray-300"
+                className={`px-4 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 rounded-md ${s.name === sheet
+                    ? "bg-blue-600 text-white font-semibold shadow-md"
+                    : "bg-white text-gray-700 hover:bg-gray-100 hover:text-gray-900 border border-gray-200"
                   }`}
-                style={{
-                  borderTopLeftRadius: '4px',
-                  borderTopRightRadius: '4px',
-                  borderBottom: s.name === sheet ? 'none' : '1px solid #d1d5db',
-                  marginBottom: s.name === sheet ? '-1px' : '0',
-                  marginTop: '1px'
-                }}
               >
                 {s.name}
               </button>
