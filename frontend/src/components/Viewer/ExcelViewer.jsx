@@ -34,7 +34,7 @@ export default function ExcelViewer({
   highlightedCells = [],
   onSheetChange,
   height = 600,
-  width = 1000
+  width
 }) {
   const [meta, setMeta] = useState([]);
   const [sheet, setSheet] = useState(activeSheet || "");
@@ -44,9 +44,11 @@ export default function ExcelViewer({
   const [scrollPos, setScrollPos] = useState({ scrollLeft: 0, scrollTop: 0 });
   const [tilesLoaded, setTilesLoaded] = useState(false);
   const [sheetScrollPos, setSheetScrollPos] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(1000);
 
   const mainGridRef = useRef(null);
   const sheetContainerRef = useRef(null);
+  const containerRef = useRef(null);
 
   const ROW_HEIGHT = Math.round(28 * (zoom / 100));
   const COL_WIDTH = Math.round(100 * (zoom / 100));
@@ -65,6 +67,25 @@ export default function ExcelViewer({
   }, [meta, sheet]);
 
   const { fetchTile, getCell, tileRows, tileCols, clearCache } = useExcelTiles(fileId);
+
+  // Auto-detect container width for responsive behavior
+  useEffect(() => {
+    const updateWidth = () => {
+      if (containerRef.current) {
+        const newWidth = containerRef.current.offsetWidth;
+        if (newWidth > 0) {
+          setContainerWidth(newWidth);
+        }
+      }
+    };
+
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  // Use provided width or auto-detected container width
+  const effectiveWidth = width || containerWidth;
 
   const highlightedCellsSet = useMemo(() => {
     const set = new Set();
@@ -130,7 +151,7 @@ export default function ExcelViewer({
 
     const preloadVisibleTiles = async () => {
       const gridHeight = height - HEADER_SIZE - FOOTER_HEIGHT;
-      const gridWidth = width - HEADER_SIZE;
+      const gridWidth = effectiveWidth - HEADER_SIZE;
       const visibleRows = Math.ceil(gridHeight / ROW_HEIGHT) + 5;
       const visibleCols = Math.ceil(gridWidth / COL_WIDTH) + 5;
 
@@ -152,7 +173,7 @@ export default function ExcelViewer({
 
     const timer = setTimeout(preloadVisibleTiles, 100);
     return () => clearTimeout(timer);
-  }, [sheet, height, width, ROW_HEIGHT, COL_WIDTH, meta, tilesLoaded]);
+  }, [sheet, height, effectiveWidth, ROW_HEIGHT, COL_WIDTH, meta, tilesLoaded]);
 
   useEffect(() => {
     if (highlightedCells.length === 0 || !mainGridRef.current || !tilesLoaded) return;
@@ -263,10 +284,10 @@ export default function ExcelViewer({
   }
 
   const gridHeight = height - HEADER_SIZE - FOOTER_HEIGHT;
-  const gridWidth = width - HEADER_SIZE;
+  const gridWidth = effectiveWidth - HEADER_SIZE;
 
   return (
-    <div className="flex flex-col bg-white overflow-hidden" style={{ height, overflow: 'hidden' }}>
+    <div ref={containerRef} className="flex flex-col bg-white overflow-hidden w-full" style={{ height, overflow: 'hidden' }}>
       {/* Header with zoom controls */}
       <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
         <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -315,7 +336,7 @@ export default function ExcelViewer({
       </div>
 
       {/* Grid */}
-      <div className="relative bg-gray-200" style={{ height: height - FOOTER_HEIGHT, width, overflow: 'hidden' }}>
+      <div className="relative bg-gray-200 w-full" style={{ height: height - FOOTER_HEIGHT, overflow: 'hidden' }}>
         <div style={{ position: 'absolute', width: HEADER_SIZE, height: HEADER_SIZE, top: 0, left: 0, zIndex: 30 }} className="bg-gray-100 border-r border-b border-gray-300" />
 
         <div style={{ position: 'absolute', top: 0, left: HEADER_SIZE, width: gridWidth, height: HEADER_SIZE, zIndex: 20, overflow: 'hidden', backgroundColor: '#f3f4f6' }}>

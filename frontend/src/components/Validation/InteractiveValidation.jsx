@@ -442,7 +442,7 @@ const ComprehensiveValidation = () => {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="w-full px-4 sm:px-6 lg:px-8 space-y-6">
       {/* Full-screen loading overlay */}
       {startingAudit && (
         <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50">
