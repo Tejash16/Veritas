@@ -155,7 +155,7 @@ function App() {
         <div className="min-h-screen bg-gray-50">
           <Header user={user} onLogout={handleLogout} />
 
-          <main className="max-full mx-auto py-6 sm:px-6 lg:px-8">
+          <main className="max-w-full mx-auto py-6 sm:px-6 lg:px-8">
             <Routes>
               <Route path="/" element={<Navigate to="/upload" replace />} />
               {/* Enhanced Routes */}

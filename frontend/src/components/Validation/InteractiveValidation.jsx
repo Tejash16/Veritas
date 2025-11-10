@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   X, Edit3, AlertTriangle, TrendingUp, ArrowRight, CheckCircle, Play,
-  FileText, Save,
+  FileText, Save, Table,
   Filter, Search, Download, RefreshCw,
   ChevronDown, ChevronUp, SortAsc, SortDesc
 } from 'lucide-react';
@@ -32,10 +32,8 @@ const ComprehensiveValidation = () => {
 
   // Enhanced filtering and pagination for large datasets
   const [filters, setFilters] = useState({
-    confidence: 0,
     searchTerm: '',
     businessCategory: 'all',
-    valueRange: 'all',
     showModified: false
   });
 
@@ -76,14 +74,11 @@ const ComprehensiveValidation = () => {
       drawDocumentPage();
       drawValueOverlays();
     }
-  }, [validationData, currentPage, zoom, selectedValueId, hoveredValueId, showBoundingBoxes, filters.confidence, validationMode]);
+  }, [validationData, currentPage, zoom, selectedValueId, hoveredValueId, showBoundingBoxes, validationMode]);
 
   // Memoized filtering and sorting for performance with large datasets
   const filteredPdfValues = useMemo(() => {
     let filtered = pdfValues.filter(value => {
-      // Confidence filter
-      if ((value.confidence || 0) < filters.confidence / 100) return false;
-
       // Search term filter
       if (filters.searchTerm) {
         const searchLower = filters.searchTerm.toLowerCase();
@@ -95,18 +90,6 @@ const ComprehensiveValidation = () => {
       // Business category filter
       if (filters.businessCategory !== 'all' &&
         value.business_context?.business_category !== filters.businessCategory) return false;
-
-      // Value range filter
-      if (filters.valueRange !== 'all') {
-        const numValue = parseFloat(value.value);
-        if (!isNaN(numValue)) {
-          switch (filters.valueRange) {
-            case 'small': if (numValue >= 1000) return false; break;
-            case 'medium': if (numValue < 1000 || numValue >= 1000000) return false; break;
-            case 'large': if (numValue < 1000000) return false; break;
-          }
-        }
-      }
 
       // Show modified filter
       if (filters.showModified && !value.user_modified) return false;
@@ -425,275 +408,309 @@ const ComprehensiveValidation = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-96">
-        <LoadingSpinner size="xl" text="Loading comprehensive validation interface..." />
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center bg-white border border-gray-200 rounded-lg p-12 shadow-sm">
+          <LoadingSpinner size="xl" />
+          <p className="mt-6 text-base font-semibold text-gray-900">Loading Validation Review</p>
+          <p className="mt-2 text-sm text-gray-600">Preparing document analysis interface...</p>
+        </div>
       </div>
     );
   }
 
   if (!validationData) {
     return (
-      <div className="text-center py-12">
-        <AlertTriangle className="h-12 w-12 text-yellow-500 mx-auto mb-4" />
-        <h3 className="text-lg font-medium text-gray-900">No validation data available</h3>
-        <p className="text-gray-600">Please process documents first.</p>
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="text-center max-w-md bg-white border border-gray-200 rounded-lg p-12 shadow-sm">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-yellow-50 rounded-lg mb-6">
+            <AlertTriangle className="h-8 w-8 text-yellow-600" />
+          </div>
+          <h3 className="text-lg font-semibold text-gray-900 mb-3">No Validation Data Available</h3>
+          <p className="text-sm text-gray-600 leading-relaxed">Please upload and process documents to begin validation.</p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-8 space-y-6">
-      {/* Full-screen loading overlay */}
-      {startingAudit && (
-        <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-8 shadow-2xl flex flex-col items-center space-y-4 mb-4">
-            <LoadingSpinner size="xl" />
-            <p className="text-xl font-semibold text-gray-900">Running Comprehensive Audit...</p>
-          </div>
-        </div>
-      )}
-
-      {/* Enhanced Header with Comprehensive Stats */}
-      <div className="bg-white shadow-sm rounded-lg p-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Comprehensive Direct Validation</h1>
+    <div className="min-h-screen bg-gray-50">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-8 pb-2 ">
+        {/* Full-screen loading overlay */}
+        {startingAudit && (
+          <div className="fixed inset-0 bg-gray-50/98 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+            <div className="bg-white border border-gray-200 rounded-lg p-12 shadow-lg flex flex-col items-center space-y-6 max-w-md w-full">
+              <LoadingSpinner size="xl" />
+              <div className="text-center space-y-3">
+                <p className="text-lg font-semibold text-gray-900">Running Validation Audit</p>
+                <p className="text-sm text-gray-600 leading-relaxed">Analyzing documents and validating data points. This may take a moment...</p>
+              </div>
             </div>
           </div>
+        )}
 
-          <div className="flex items-center space-x-4">
-            <div className="flex bg-gray-100 rounded-lg p-1">
-              {[
-                { key: 'pdf', label: 'PDF Values', icon: FileText, count: filteredPdfValues.length, total: pdfValues.length },
-                { key: 'audit', label: 'Start Audit', icon: Play, count: null }
-              ].map((mode) => {
-                const Icon = mode.icon;
-                return (
-                  <button
-                    key={mode.key}
-                    onClick={() => {
-                      setValidationMode(mode.key);
-                      setPagination(prev => ({ ...prev, currentPage: 0 }));
-                    }}
-                    className={`px-3 py-2 text-sm font-medium rounded-md flex items-center space-x-1 ${validationMode === mode.key
-                        ? 'bg-white text-blue-600 shadow-sm'
-                        : 'text-gray-600 hover:text-gray-900'
-                      }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{mode.label}</span>
-                    {mode.count !== null && (
-                      <span className="text-xs bg-gray-200 text-gray-700 px-1 rounded">
-                        {mode.count}{mode.total && mode.count !== mode.total ? `/${mode.total}` : ''}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Comprehensive Statistics Dashboard */}
-      <div className="bg-gradient-to-r from-blue-50 to-green-50 rounded-lg p-6 border">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-medium text-gray-900 flex items-center">
-            <TrendingUp className="h-5 w-5 mr-2 text-blue-600" />
-            Comprehensive Extraction Statistics
-          </h3>
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => exportData('json')}
-              className="px-3 py-1 text-sm text-blue-600 border border-blue-300 rounded hover:bg-blue-50 flex items-center"
-            >
-              <Download className="h-4 w-4 mr-1" />
-              Export
-            </button>
-            <button
-              onClick={() => loadValidationData()}
-              className="px-3 py-1 text-sm text-gray-600 border border-gray-300 rounded hover:bg-gray-50 flex items-center"
-            >
-              <RefreshCw className="h-4 w-4 mr-1" />
-              Refresh
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          <div className="bg-white rounded p-4 text-center">
-            <div className="text-3xl font-bold text-blue-600">{pdfValues.length}</div>
-            <div className="text-sm text-gray-600">PDF Values Extracted</div>
-            <div className="text-xs text-green-600 mt-1">All Pages Processed</div>
-          </div>
-          <div className="bg-white rounded p-4 text-center">
-            <div className="text-3xl font-bold text-green-600">{getExcelValuesCount()}</div>
-            <div className="text-sm text-gray-600">Excel Values Found</div>
-            <div className="text-xs text-green-600 mt-1">All Sheets Analyzed</div>
-          </div>
-          <div className="bg-white rounded p-4 text-center">
-            <div className="text-3xl font-bold text-purple-600">{pdfValues.length + getExcelValuesCount()}</div>
-            <div className="text-sm text-gray-600">Total for Validation</div>
-            <div className="text-xs text-purple-600 mt-1">Comprehensive Coverage</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Advanced Filtering and Controls - Hidden in audit mode */}
-      {validationMode !== 'audit' && (
-        <div className="bg-white shadow-sm rounded-lg">
-          <div className="p-4 border-b">
-            <button
-              onClick={() => setExpandedSections(prev => ({ ...prev, filters: !prev.filters }))}
-              className="flex items-center justify-between w-full text-left"
-            >
-              <div className="flex items-center space-x-2">
-                <Filter className="h-5 w-5 text-gray-500" />
-                <span className="text-lg font-medium text-gray-900">Advanced Filters & Controls</span>
-                <span className="text-sm text-gray-500">
-                  ({filteredPdfValues.length} of {pdfValues.length} shown)
-                </span>
-              </div>
-              {expandedSections.filters ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
-            </button>
-          </div>
-
-          {expandedSections.filters && (
-            <div className="p-4 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-3 gap-4">
-                {/* Search */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Search</label>
-                  <div className="relative">
-                    <Search className="h-4 w-4 absolute left-3 top-3 text-gray-400" />
-                    <input
-                      type="text"
-                      placeholder="Search values..."
-                      value={filters.searchTerm}
-                      onChange={(e) => setFilters(prev => ({ ...prev, searchTerm: e.target.value }))}
-                      className="pl-10 w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                    />
-                  </div>
-                </div>
-
-                {/* Confidence Filter (PDF only) */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Min Confidence: {filters.confidence}%
-                  </label>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={filters.confidence}
-                    onChange={(e) => setFilters(prev => ({ ...prev, confidence: parseInt(e.target.value) }))}
-                    className="w-full"
-                  />
-                </div>
-
-                {/* Value Range Filter */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Value Range</label>
-                  <select
-                    value={filters.valueRange}
-                    onChange={(e) => setFilters(prev => ({ ...prev, valueRange: e.target.value }))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  >
-                    <option value="all">All Ranges</option>
-                    <option value="small">Small (&lt;1K)</option>
-                    <option value="medium">Medium (1K-1M)</option>
-                    <option value="large">Large (&gt;1M)</option>
-                  </select>
-                </div>
+        {/* Professional Header Section */}
+        <div className="mb-10">
+          <div className="border-l-4 border-blue-600 pl-6 mb-2">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              {/* Title Section */}
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-semibold text-gray-900 tracking-tight mb-2">
+                  Validation Review
+                </h1>
+                <p className="text-sm text-gray-600 leading-relaxed">
+                  Review extracted data and initiate comprehensive validation analysis
+                </p>
               </div>
 
-              {/* Sorting and Additional Controls */}
-              <div className="flex items-center justify-between pt-4 border-t">
-                <div className="flex items-center space-x-4">
-                  <div className="flex items-center space-x-2">
-                    <span className="text-sm font-medium text-gray-700">Sort by:</span>
-                    <select
-                      value={sorting.field}
-                      onChange={(e) => setSorting(prev => ({ ...prev, field: e.target.value }))}
-                      className="px-3 py-1 pr-9 border border-gray-300 rounded text-sm"
-                    >
-                      <option value="confidence">Confidence</option>
-                      <option value="value">Value</option>
-                      <option value="page">Page</option>
-                      <option value="category">Category</option>
-                    </select>
+              {/* Tab Navigation */}
+              <div className="flex items-center gap-2 bg-gray-100 rounded-lg p-1.5">
+                {[
+                  { key: 'pdf', label: 'Review Values', icon: FileText, count: filteredPdfValues.length },
+                  { key: 'audit', label: 'Start Audit', icon: Play, count: null }
+                ].map((mode) => {
+                  const Icon = mode.icon;
+                  return (
                     <button
-                      onClick={() => setSorting(prev => ({ ...prev, direction: prev.direction === 'asc' ? 'desc' : 'asc' }))}
-                      className="p-1 text-gray-500 hover:text-gray-700"
+                      key={mode.key}
+                      onClick={() => {
+                        setValidationMode(mode.key);
+                        setPagination(prev => ({ ...prev, currentPage: 0 }));
+                      }}
+                      className={`px-4 py-2.5 rounded-md font-medium text-sm transition-all duration-150 flex items-center gap-2 whitespace-nowrap ${validationMode === mode.key
+                          ? 'bg-white text-blue-600 shadow-sm'
+                          : 'text-gray-600 hover:text-gray-900'
+                        }`}
                     >
-                      {sorting.direction === 'asc' ? <SortAsc className="h-4 w-4" /> : <SortDesc className="h-4 w-4" />}
+                      <Icon className="h-4 w-4" />
+                      <span>{mode.label}</span>
+                      {mode.count !== null && (
+                        <span className={`text-xs px-2 py-0.5 rounded font-medium ${validationMode === mode.key
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-gray-200 text-gray-700'
+                          }`}>
+                          {mode.count}
+                        </span>
+                      )}
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Data Extraction Summary - Professional */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm mb-10">
+          {/* Header */}
+          <div className="px-6 py-5 border-b border-gray-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-1">Extraction Summary</h2>
+              <p className="text-xs text-gray-500">Overview of extracted data points from documents</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => exportData('json')}
+                className="px-4 py-2.5 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 flex items-center gap-2 transition-all duration-150 shadow-sm hover:shadow"
+              >
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">Export</span>
+              </button>
+              <button
+                onClick={() => loadValidationData()}
+                className="p-2.5 text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-all duration-150 shadow-sm hover:shadow"
+                title="Refresh data"
+              >
+                <RefreshCw className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Stats Cards - Professional */}
+          <div className="p-8 bg-gray-50">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              {/* PDF Values */}
+              <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm hover:shadow-md transition-all duration-200 hover:border-gray-300">
+                <div className="flex items-start gap-4">
+                  <div className="flex-shrink-0 p-3 bg-red-50 rounded-lg">
+                    <FileText className="h-6 w-6 text-red-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-600 mb-2">PDF Values</p>
+                    <p className="text-3xl font-semibold text-gray-900 mb-1">{pdfValues.length}</p>
+                    <p className="text-xs text-gray-500">Extracted from presentation</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Excel Values */}
+              <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm hover:shadow-md transition-all duration-200 hover:border-gray-300">
+                <div className="flex items-start gap-4">
+                  <div className="flex-shrink-0 p-3 bg-green-50 rounded-lg">
+                    <Table className="h-6 w-6 text-green-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-600 mb-2">Excel Values</p>
+                    <p className="text-3xl font-semibold text-gray-900 mb-1">{getExcelValuesCount()}</p>
+                    <p className="text-xs text-gray-500">Source data points</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Total */}
+              <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm hover:shadow-md transition-all duration-200 hover:border-gray-300">
+                <div className="flex items-start gap-4">
+                  <div className="flex-shrink-0 p-3 bg-blue-50 rounded-lg">
+                    <TrendingUp className="h-6 w-6 text-blue-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-600 mb-2">Total Data Points</p>
+                    <p className="text-3xl font-semibold text-gray-900 mb-1">{pdfValues.length + getExcelValuesCount()}</p>
+                    <p className="text-xs text-gray-500">Combined extraction</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Search and Sort Controls */}
+        {validationMode !== 'audit' && (
+          <div className="mb-8">
+            <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+              {/* Header */}
+              <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
+                <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Filter & Sort</h3>
+              </div>
+
+              {/* Controls */}
+              <div className="p-6">
+                <div className="flex flex-col lg:flex-row gap-4">
+                  {/* Search Input */}
+                  <div className="flex-1">
+                    <label className="block text-xs font-medium text-gray-700 mb-2">Search</label>
+                    <div className="relative">
+                      <Search className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <input
+                        type="text"
+                        placeholder="Search by value or context..."
+                        value={filters.searchTerm}
+                        onChange={(e) => setFilters(prev => ({ ...prev, searchTerm: e.target.value }))}
+                        className="pl-10 w-full px-4 py-2.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition-all duration-150"
+                      />
+                      {filters.searchTerm && (
+                        <button
+                          onClick={() => setFilters({
+                            searchTerm: '',
+                            businessCategory: 'all',
+                            showModified: false
+                          })}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-red-600 rounded-full hover:bg-red-50 transition-all duration-150"
+                          title="Clear search"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Sort By */}
+                  <div className="w-full lg:w-64">
+                    <label className="block text-xs font-medium text-gray-700 mb-2">Sort By</label>
+                    <div className="flex gap-2">
+                      <select
+                        value={sorting.field}
+                        onChange={(e) => setSorting(prev => ({ ...prev, field: e.target.value }))}
+                        className="flex-1 pl-3 pr-10 py-2.5 border border-gray-300 rounded-md text-sm font-medium focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition-all duration-150 bg-white"
+                      >
+                        <option value="confidence">Confidence</option>
+                        <option value="value">Value</option>
+                        <option value="page">Page Number</option>
+                        <option value="category">Category</option>
+                      </select>
+                      <button
+                        onClick={() => setSorting(prev => ({ ...prev, direction: prev.direction === 'asc' ? 'desc' : 'asc' }))}
+                        className="px-3 py-2.5 border border-gray-300 bg-white hover:bg-blue-50 hover:border-blue-600 rounded-md transition-all duration-150 flex items-center"
+                        title={sorting.direction === 'asc' ? 'Ascending Order' : 'Descending Order'}
+                      >
+                        {sorting.direction === 'asc' ? (
+                          <SortAsc className="h-4 w-4 text-gray-700" />
+                        ) : (
+                          <SortDesc className="h-4 w-4 text-gray-700" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <button
-                  onClick={() => setFilters({
-                    confidence: 0,
-                    searchTerm: '',
-                    businessCategory: 'all',
-                    valueRange: 'all',
-                    showModified: false
-                  })}
-                  className="px-3 py-1 text-sm text-gray-600 border border-gray-300 rounded hover:bg-gray-50"
-                >
-                  Clear Filters
-                </button>
+                {/* Results Summary */}
+                <div className="mt-5 pt-5 border-t border-gray-200">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 text-sm text-gray-900">
+                        <span className="font-medium">Results:</span>
+                        <span className="inline-flex items-center px-2.5 py-1 bg-blue-100 text-blue-700 text-xs font-semibold rounded-md">
+                          {filteredPdfValues.length} / {pdfValues.length}
+                        </span>
+                      </div>
+                    </div>
+                    {filters.searchTerm && (
+                      <div className="flex items-center gap-2 text-xs text-gray-600">
+                        <Filter className="h-3.5 w-3.5" />
+                        <span>Active filter: <span className="font-medium text-gray-900">"{filters.searchTerm}"</span></span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* Main Content Grid - Changes based on validation mode */}
-      {validationMode === 'audit' ? (
-        // Full width audit panel when in audit mode
-        <div className="w-full">
-          <ComprehensiveDirectAuditPanel
-            pdfValues={pdfValues}
-            excelValues={excelValues}
-            onStartAudit={startDirectAudit}
-            loading={startingAudit}
-          />
-        </div>
-      ) : (
-        // Two-column layout for PDF mode
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Document Viewer */}
-          <div className="space-y-4">
-            <InteractiveDocumentViewer
-              validationData={validationData}
-              currentPage={currentPage}
-              setCurrentPage={setCurrentPage}
-              showBoundingBoxes={showBoundingBoxes}
-              canvasRef={canvasRef}
-              overlayCanvasRef={overlayCanvasRef}
-              onCanvasClick={handleCanvasClick}
-              onCanvasMouseMove={handleCanvasMouseMove}
+        {/* Main Content Grid - Changes based on validation mode */}
+        {validationMode === 'audit' ? (
+          // Full width audit panel when in audit mode
+          <div className="w-full">
+            <ComprehensiveDirectAuditPanel
+              pdfValues={pdfValues}
+              excelValues={excelValues}
+              onStartAudit={startDirectAudit}
+              loading={startingAudit}
             />
           </div>
+        ) : (
+          // Two-column layout for PDF mode
+          <div className="flex flex-col lg:flex-row gap-6">
+            {/* Document Viewer */}
+            <div className='lg:w-1/2'>
+              <InteractiveDocumentViewer
+                validationData={validationData}
+                currentPage={currentPage}
+                setCurrentPage={setCurrentPage}
+                showBoundingBoxes={showBoundingBoxes}
+                canvasRef={canvasRef}
+                overlayCanvasRef={overlayCanvasRef}
+                onCanvasClick={handleCanvasClick}
+                onCanvasMouseMove={handleCanvasMouseMove}
+              />
+            </div>
 
-          {/* Validation Panel */}
-          <div className="space-y-4">
-            <ComprehensivePdfValuesPanel
-              pdfValues={currentPageData}
-              totalValues={filteredPdfValues.length}
-              allValues={pdfValues.length}
-              selectedValueId={selectedValueId}
-              onValueSelect={setSelectedValueId}
-              onValueEdit={handlePdfValueEdit}
-              pagination={pagination}
-              setPagination={setPagination}
-              totalPages={totalPages}
-            />
+            {/* Validation Panel */}
+            <div className="lg:w-1/2 flex flex-col">
+              <ComprehensivePdfValuesPanel
+                pdfValues={currentPageData}
+                totalValues={filteredPdfValues.length}
+                allValues={pdfValues.length}
+                selectedValueId={selectedValueId}
+                onValueSelect={setSelectedValueId}
+                onValueEdit={handlePdfValueEdit}
+                pagination={pagination}
+                setPagination={setPagination}
+                totalPages={totalPages}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };
@@ -706,20 +723,18 @@ const InteractiveDocumentViewer = ({
   const totalPages = validationData?.document_preview?.pages?.length || 0;
 
   return (
-    <div className="bg-white border rounded-lg shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between p-4 border-b bg-gray-50">
-        <div className="flex  space-x-10">
-          <h3 className="text-lg font-medium flex items-center">
-            <FileText className="h-5 w-5 mr-2 text-blue-600" />
-            PDF Document Preview
-          </h3>
-          <span className="text-sm text-gray-500">
-            Page {currentPage + 1} of {totalPages}
-          </span>
+    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm flex flex-col h-[570px]">
+      <div className="px-6 py-5 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-1">Document Preview</h3>
+          <p className="text-xs text-gray-500">Click highlighted values to inspect</p>
+        </div>
+        <div className="px-3 py-1.5 bg-blue-100 rounded-md text-xs font-semibold text-blue-700">
+          Page {currentPage + 1} / {totalPages}
         </div>
       </div>
 
-      <div className="relative bg-gray-100 overflow-auto" style={{ maxHeight: '600px' }}>
+      <div className="relative bg-gray-100 overflow-auto p-4 flex-1">
         <div className="relative">
           <canvas
             ref={canvasRef}
@@ -740,77 +755,77 @@ const InteractiveDocumentViewer = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-between p-4 border-t">
+      <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200 bg-white flex-shrink-0">
         <button
           onClick={() => setCurrentPage(Math.max(0, currentPage - 1))}
           disabled={currentPage === 0}
-          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
+          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
         >
           Previous
         </button>
 
-        <div className="flex items-center space-x-1">
+        <div className="flex items-center gap-1">
           {(() => {
             // Calculate which 4 pages to show
             const maxVisiblePages = 4;
             let startPage = Math.max(0, currentPage - Math.floor(maxVisiblePages / 2));
             let endPage = Math.min(totalPages, startPage + maxVisiblePages);
-            
+
             // Adjust startPage if we're near the end
             if (endPage - startPage < maxVisiblePages) {
               startPage = Math.max(0, endPage - maxVisiblePages);
             }
-            
+
             const pages = [];
-            
+
             // Show first page and ellipsis if needed
             if (startPage > 0) {
               pages.push(
                 <button
                   key={0}
                   onClick={() => setCurrentPage(0)}
-                  className="w-8 h-8 text-xs rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+                  className="w-8 h-8 text-xs font-medium rounded bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                 >
                   1
                 </button>
               );
               if (startPage > 1) {
-                pages.push(<span key="ellipsis-start" className="text-gray-500">...</span>);
+                pages.push(<span key="ellipsis-start" className="text-gray-400 px-1">...</span>);
               }
             }
-            
+
             // Show the 4 visible pages
             for (let i = startPage; i < endPage; i++) {
               pages.push(
                 <button
                   key={i}
                   onClick={() => setCurrentPage(i)}
-                  className={`w-8 h-8 text-xs rounded ${currentPage === i
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                  className={`w-8 h-8 text-xs font-medium rounded transition-colors ${currentPage === i
+                      ? 'bg-gray-900 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                     }`}
                 >
                   {i + 1}
                 </button>
               );
             }
-            
+
             // Show ellipsis and last page if needed
             if (endPage < totalPages) {
               if (endPage < totalPages - 1) {
-                pages.push(<span key="ellipsis-end" className="text-gray-500">...</span>);
+                pages.push(<span key="ellipsis-end" className="text-gray-400 px-1">...</span>);
               }
               pages.push(
                 <button
                   key={totalPages - 1}
                   onClick={() => setCurrentPage(totalPages - 1)}
-                  className="w-8 h-8 text-xs rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+                  className="w-8 h-8 text-xs font-medium rounded bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                 >
                   {totalPages}
                 </button>
               );
             }
-            
+
             return pages;
           })()}
         </div>
@@ -818,7 +833,7 @@ const InteractiveDocumentViewer = ({
         <button
           onClick={() => setCurrentPage(Math.min(totalPages - 1, currentPage + 1))}
           disabled={currentPage >= totalPages - 1}
-          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50"
+          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
         >
           Next
         </button>
@@ -834,43 +849,36 @@ const ComprehensivePdfValuesPanel = ({
   const [editingValue, setEditingValue] = useState(null);
 
   return (
-    <div className="bg-white border rounded-lg overflow-hidden">
-      <div className="p-4 border-b bg-gray-50">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-medium flex items-center">
-              <FileText className="h-5 w-5 mr-2 text-blue-600" />
-              PDF Values Validation
-            </h3>
-            <p className="text-sm text-gray-600 mt-1">
-              Showing {pdfValues.length} of {totalValues} filtered values ({allValues} total extracted)
-            </p>
-          </div>
+    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm grid grid-rows-[auto_1fr] h-[570px]">
+      <div className="px-6 py-5 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide mb-1">Extracted Values</h3>
+          <p className="text-xs text-gray-500">{pdfValues.length} of {totalValues} displayed</p>
+        </div>
 
-          {/* Pagination Controls */}
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setPagination(prev => ({ ...prev, currentPage: Math.max(0, prev.currentPage - 1) }))}
-              disabled={pagination.currentPage === 0}
-              className="px-2 py-1 text-sm border rounded disabled:opacity-50"
-            >
-              Prev
-            </button>
-            <span className="text-sm text-gray-600">
-              {pagination.currentPage + 1} / {totalPages}
-            </span>
-            <button
-              onClick={() => setPagination(prev => ({ ...prev, currentPage: Math.min(totalPages - 1, prev.currentPage + 1) }))}
-              disabled={pagination.currentPage >= totalPages - 1}
-              className="px-2 py-1 text-sm border rounded disabled:opacity-50"
-            >
-              Next
-            </button>
-          </div>
+        {/* Pagination Controls */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setPagination(prev => ({ ...prev, currentPage: Math.max(0, prev.currentPage - 1) }))}
+            disabled={pagination.currentPage === 0}
+            className="px-3 py-1.5 text-sm font-medium border border-gray-300 bg-white rounded-md disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 transition-colors"
+          >
+            Prev
+          </button>
+          <span className="text-xs text-gray-700 min-w-[40px] text-center">
+            {pagination.currentPage + 1} / {totalPages}
+          </span>
+          <button
+            onClick={() => setPagination(prev => ({ ...prev, currentPage: Math.min(totalPages - 1, prev.currentPage + 1) }))}
+            disabled={pagination.currentPage >= totalPages - 1}
+            className="px-3 py-1.5 text-sm font-medium border border-gray-300 bg-white rounded-md disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 transition-colors"
+          >
+            Next
+          </button>
         </div>
       </div>
 
-      <div className="max-h-96 overflow-y-auto">
+      <div className="overflow-y-auto bg-gray-50 min-h-0">
         {pdfValues.map((value) => (
           <PdfValueCard
             key={value.id}
@@ -888,8 +896,14 @@ const ComprehensivePdfValuesPanel = ({
         ))}
 
         {pdfValues.length === 0 && (
-          <div className="p-8 text-center text-gray-500">
-            No PDF values match current filters
+          <div className="flex items-center justify-center h-full">
+            <div className="text-center">
+              <div className="inline-flex items-center justify-center w-16 h-16 bg-gray-100 rounded-lg mb-4">
+                <Search className="h-8 w-8 text-gray-400" />
+              </div>
+              <p className="text-sm font-medium text-gray-900 mb-1">No values found</p>
+              <p className="text-xs text-gray-500">Try adjusting your search filters</p>
+            </div>
           </div>
         )}
       </div>
@@ -904,47 +918,47 @@ const PdfValueCard = ({ value, isSelected, onSelect, onEdit, onStartEdit, isEdit
   });
 
   const getConfidenceColor = (confidence) => {
-    if (!confidence) return 'bg-gray-100 text-gray-800';
-    if (confidence >= 0.8) return 'bg-green-100 text-green-800';
-    if (confidence >= 0.6) return 'bg-yellow-100 text-yellow-800';
-    return 'bg-red-100 text-red-800';
+    if (!confidence) return 'bg-gray-100 text-gray-700';
+    if (confidence >= 0.8) return 'bg-green-100 text-green-700';
+    if (confidence >= 0.6) return 'bg-yellow-100 text-yellow-700';
+    return 'bg-red-100 text-red-700';
   };
 
   if (isEditing) {
     return (
-      <div className="p-4 border-b bg-blue-50">
+      <div className="p-6 border-b border-gray-200 bg-blue-50/30 border-l-4 border-l-blue-600">
         <div className="space-y-3">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Value</label>
+            <label className="block text-sm font-medium text-gray-900 mb-2">Value</label>
             <input
               type="text"
               value={editData.value}
               onChange={(e) => setEditData({ ...editData, value: e.target.value })}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-all"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Business Context</label>
+            <label className="block text-sm font-medium text-gray-900 mb-2">Business Context</label>
             <textarea
               value={editData.business_context}
               onChange={(e) => setEditData({ ...editData, business_context: e.target.value })}
               rows={2}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-all"
             />
           </div>
-          <div className="flex justify-end space-x-2">
+          <div className="flex justify-end gap-2 pt-2">
             <button
               onClick={onCancelEdit}
-              className="px-3 py-1 text-sm text-gray-600 border border-gray-300 rounded hover:bg-gray-50 flex items-center"
+              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 flex items-center gap-2 transition-colors duration-150"
             >
-              <X className="h-4 w-4 mr-1" />
+              <X className="h-4 w-4" />
               Cancel
             </button>
             <button
               onClick={() => onEdit(editData)}
-              className="px-3 py-1 text-sm text-white bg-blue-600 rounded hover:bg-blue-700 flex items-center"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 flex items-center gap-2 transition-colors duration-150"
             >
-              <Save className="h-4 w-4 mr-1" />
+              <Save className="h-4 w-4" />
               Save
             </button>
           </div>
@@ -956,28 +970,32 @@ const PdfValueCard = ({ value, isSelected, onSelect, onEdit, onStartEdit, isEdit
   return (
     <div
       onClick={() => onSelect(value.id)}
-      className={`p-4 border-b cursor-pointer transition-colors ${isSelected ? 'bg-blue-50 border-blue-200' : 'hover:bg-gray-50'
+      className={`px-6 py-4 border-b border-gray-200 cursor-pointer transition-colors bg-white ${isSelected
+          ? 'border-l-4 border-l-blue-600 bg-blue-50/30'
+          : 'hover:bg-gray-50/50'
         }`}
     >
       <div className="flex items-start justify-between">
         <div className="flex-1">
-          <div className="flex items-center space-x-2 mb-2">
-            <span className="font-medium text-gray-900">{value.value}</span>
-            <span className={`text-xs px-2 py-1 rounded-full ${getConfidenceColor(value.confidence)}`}>
+          <div className="flex items-center gap-2 mb-2 flex-wrap">
+            <span className="text-sm font-semibold text-gray-900">{value.value}</span>
+            <span className={`text-xs px-2 py-1 rounded font-medium ${getConfidenceColor(value.confidence)}`}>
               {Math.round((value.confidence || 0) * 100)}%
             </span>
             {value.user_modified && (
-              <span className="text-xs px-2 py-1 rounded-full bg-purple-100 text-purple-800">
+              <span className="text-xs px-2 py-1 rounded bg-purple-100 text-purple-700 font-medium">
                 Modified
               </span>
             )}
           </div>
-          <p className="text-sm text-gray-600 mb-1">
+          <p className="text-sm text-gray-600 mb-2">
             {value.business_context?.semantic_meaning || 'No context available'}
           </p>
-          <div className="flex items-center space-x-3 text-xs text-gray-500">
+          <div className="flex items-center gap-2 text-xs text-gray-500">
             <span>Page {value.page_number}</span>
+            <span>•</span>
             <span>{value.data_type}</span>
+            <span>•</span>
             <span>{value.business_context?.business_category}</span>
           </div>
         </div>
@@ -987,7 +1005,7 @@ const PdfValueCard = ({ value, isSelected, onSelect, onEdit, onStartEdit, isEdit
             e.stopPropagation();
             onStartEdit();
           }}
-          className="p-1 text-gray-400 hover:text-gray-600"
+          className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
         >
           <Edit3 className="h-4 w-4" />
         </button>
@@ -1002,21 +1020,36 @@ const ComprehensiveDirectAuditPanel = ({ pdfValues, excelValues, onStartAudit, l
   const totalValues = pdfValues.length + excelCount;
 
   return (
-    <div className="bg-white border rounded-lg overflow-hidden">
-      <div className="p-6 space-y-6">
-        {/* Enhanced Audit Coverage */}
-        <div className="bg-gradient-to-r from-green-50 to-blue-50 p-4 rounded-lg">
-          <h4 className="text-sm font-medium text-gray-900 mb-3 text-center">Comprehensive Audit Coverage Analysis</h4>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="text-center">
-              <div className="text-2xl font-bold text-blue-600">{pdfValues.length}</div>
-              <div className="text-sm text-gray-600">PDF Values</div>
-              <div className="text-xs text-green-600">100% Coverage</div>
+    <div className="bg-gray-50 border border-gray-200 rounded-lg overflow-hidden">
+      <div className="px-6 py-4 border-b border-gray-200 bg-white">
+        <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Initiate Validation Audit</h3>
+      </div>
+
+      <div className="p-6 bg-white space-y-6">
+        {/* Coverage Stats */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          <div className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow duration-200">
+            <div className="flex items-start gap-4">
+              <div className="flex-shrink-0 p-2.5 bg-red-50 rounded-lg">
+                <FileText className="h-6 w-6 text-red-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-600 mb-1">PDF Values</p>
+                <p className="text-2xl font-semibold text-gray-900">{pdfValues.length}</p>
+                <p className="text-xs text-gray-500 mt-1">Ready for validation</p>
+              </div>
             </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-600">{excelCount}</div>
-              <div className="text-sm text-gray-600">Excel Sources</div>
-              <div className="text-xs text-green-600">All Available</div>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow duration-200">
+            <div className="flex items-start gap-4">
+              <div className="flex-shrink-0 p-2.5 bg-green-50 rounded-lg">
+                <Table className="h-6 w-6 text-green-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-600 mb-1">Excel Sources</p>
+                <p className="text-2xl font-semibold text-gray-900">{excelCount}</p>
+                <p className="text-xs text-gray-500 mt-1">Reference data points</p>
+              </div>
             </div>
           </div>
         </div>
@@ -1025,29 +1058,36 @@ const ComprehensiveDirectAuditPanel = ({ pdfValues, excelValues, onStartAudit, l
         <button
           onClick={onStartAudit}
           disabled={!readyForAudit || loading}
-          className="w-full flex items-center justify-center px-6 py-3 text-sm font-medium text-white bg-gradient-to-r from-blue-600 to-green-600 border border-transparent rounded-lg hover:from-blue-700 hover:to-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all transform hover:scale-105"
+          className="w-full flex items-center justify-center gap-2 px-6 py-3.5 text-base font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
         >
-          <>
-            <Play className="h-5 w-5 mr-2" />
-            Start Comprehensive Direct Audit
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </>
+          <Play className="h-5 w-5" />
+          <span>Start Validation Audit</span>
+          <ArrowRight className="h-5 w-5" />
         </button>
 
         {/* Readiness Status */}
-        <div className="pt-4 border-t">
-          <div className="flex items-center space-x-2">
+        <div className="pt-4 border-t border-gray-200">
+          <div className="flex items-start gap-3">
             {readyForAudit ? (
-              <CheckCircle className="h-5 w-5 text-green-500" />
+              <div className="flex-shrink-0 p-2.5 bg-green-50 rounded-lg">
+                <CheckCircle className="h-5 w-5 text-green-600" />
+              </div>
             ) : (
-              <AlertTriangle className="h-5 w-5 text-yellow-500" />
+              <div className="flex-shrink-0 p-2.5 bg-yellow-50 rounded-lg">
+                <AlertTriangle className="h-5 w-5 text-yellow-600" />
+              </div>
             )}
-            <span className="text-sm text-gray-600">
-              {readyForAudit
-                ? `Ready for comprehensive audit: ${totalValues} total values to validate`
-                : 'Complete document processing to enable audit'
-              }
-            </span>
+            <div>
+              <p className="text-sm font-semibold text-gray-900 mb-0.5">
+                {readyForAudit ? 'System Ready' : 'Processing Required'}
+              </p>
+              <p className="text-xs text-gray-600">
+                {readyForAudit
+                  ? `${totalValues} data points ready for validation`
+                  : 'Complete document processing to enable audit'
+                }
+              </p>
+            </div>
           </div>
         </div>
       </div>

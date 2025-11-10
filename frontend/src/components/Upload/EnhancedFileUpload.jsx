@@ -299,7 +299,7 @@ const EnhancedFileUpload = () => {
 
           {/* Actions */}
           {(hasPDF || hasExcel) && (
-            <div className="mt-8 pb-8 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 border-t border-gray-200 pt-6">
+            <div className="mt-8 -mb-8 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 border-t border-gray-200 pt-6">
               <button
                 onClick={() => {
                   setStaged({ pdf: null, excel: null });
