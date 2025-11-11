@@ -30,17 +30,58 @@ const Preview = ({ preview, sessionId }) => {
   }, []);
 
   const parseMultipleCells = (cellRef) => {
-    if (!cellRef || typeof cellRef !== 'string') return [];
-    const cells = cellRef.split('!').map(c => c.trim()).filter(c => c.length > 0);
+    if (!cellRef || typeof cellRef !== 'string') return { validCells: [], allCells: [], hasInvalidFormat: false };
+
+    // Split by common delimiters: comma, semicolon, pipe, or "and"
+    const cells = cellRef
+      .split(/[,!|]|\s+and\s+/i)
+      .map(c => c.trim())
+      .filter(c => c.length > 0);
+
     const cellPattern = /^[A-Z]+\d+$/i;
     const validCells = cells.filter(cell => cellPattern.test(cell));
+    const hasInvalidFormat = validCells.length !== cells.length;
 
-    if (validCells.length !== cells.length) {
+    if (hasInvalidFormat) {
       const invalid = cells.filter(cell => !cellPattern.test(cell));
-      console.warn('[Preview] Invalid cell references filtered out:', invalid, 'from:', cellRef);
+      console.warn('[Preview] Invalid cell references found:', invalid, 'from:', cellRef);
     }
 
-    return validCells;
+    return {
+      validCells,
+      allCells: cells,
+      hasInvalidFormat
+    };
+  };
+
+  const parseMultipleSheets = (sheetName) => {
+    if (!sheetName || typeof sheetName !== 'string') {
+      return { sheets: [], hasMultipleSheets: false, allValid: false };
+    }
+
+    // Split by common delimiters: comma, semicolon, pipe, or "and"
+    const sheets = sheetName
+      .split(/[,;|]|\s+and\s+/i)
+      .map(s => s.trim())
+      .filter(s => s.length > 0);
+
+    const hasMultipleSheets = sheets.length > 1;
+
+    // Check if at least one sheet is valid
+    const validSheets = sheets.filter(sheet =>
+      availableSheets.some(s => s.toLowerCase() === sheet.toLowerCase())
+    );
+
+    const allValid = validSheets.length === sheets.length && sheets.length > 0;
+    const someValid = validSheets.length > 0;
+
+    return {
+      sheets,
+      validSheets,
+      hasMultipleSheets,
+      allValid,
+      someValid
+    };
   };
 
   const isValidSheet = (sheetName) => {
@@ -79,17 +120,24 @@ const Preview = ({ preview, sessionId }) => {
       .map((result, index) => {
         const excelMatch = result.excel_match || {};
 
-        if (!excelMatch.Source_Sheet && !excelMatch.Excel_Cell_used_for_match) {
-          return null;
-        }
-
-        const sheetName = excelMatch.Source_Sheet || '';
+        const rawSheetName = excelMatch.Source_Sheet || '';
         const rawCellRef = excelMatch.Excel_Cell_used_for_match || '';
-        const cellRefs = parseMultipleCells(rawCellRef);
 
-        if (!sheetName || cellRefs.length === 0) {
-          return null;
-        }
+        // Parse sheets and cells
+        const sheetInfo = parseMultipleSheets(rawSheetName);
+        const cellInfo = parseMultipleCells(rawCellRef);
+
+        // Determine if this item can be clicked (all data is valid)
+        const canHighlight =
+          sheetInfo.sheets.length === 1 &&
+          sheetInfo.allValid &&
+          cellInfo.validCells.length > 0 &&
+          !cellInfo.hasInvalidFormat;
+
+        // Use the first valid sheet for highlighting, or the first sheet if none are valid
+        const primarySheet = sheetInfo.validSheets.length > 0
+          ? sheetInfo.validSheets[0]
+          : (sheetInfo.sheets.length > 0 ? sheetInfo.sheets[0] : '');
 
         return {
           id: result.pdf_value_id || `value_${index}`,
@@ -97,10 +145,23 @@ const Preview = ({ preview, sessionId }) => {
           status: result.validation_status || 'unverified',
           confidence: result.confidence || 0,
           page: result.page || 1,
-          sheet: sheetName,
-          cells: cellRefs,
-          cellsDisplay: cellRefs.join(', '),
+
+          // Sheet information
+          sheet: primarySheet,
+          rawSheetName: rawSheetName,
+          sheetInfo: sheetInfo,
+
+          // Cell information
+          cells: cellInfo.validCells,
+          allCells: cellInfo.allCells,
+          cellsDisplay: cellInfo.allCells.join(', '),
           rawCellRef: rawCellRef,
+          hasInvalidCellFormat: cellInfo.hasInvalidFormat,
+
+          // Clickability
+          canHighlight: canHighlight,
+
+          // Other data
           context: result.pdf_context || '',
           auditReasoning: result.audit_reasoning || '',
           excelValue: excelMatch.excel_value || '',
@@ -108,8 +169,7 @@ const Preview = ({ preview, sessionId }) => {
           matchSource: excelMatch.match_source || null,
           matchConfidence: excelMatch.match_confidence || 0
         };
-      })
-      .filter(v => v !== null);
+      });
 
     return values;
   }, [preview, availableSheets]);
@@ -209,17 +269,9 @@ const Preview = ({ preview, sessionId }) => {
   const mismatchedCount = transformedValues.filter(v => v.status === 'mismatched').length;
 
   const handleValueClick = (value) => {
-    const isSheetValid = isValidSheet(value.sheet);
-    if (!isSheetValid) {
+    if (!value.canHighlight) {
       return;
     }
-
-    const cellPattern = /^[A-Z]+\d+$/i;
-    const allCellsValid = value.cells.every(cell => cellPattern.test(cell));
-    if (!allCellsValid) {
-      return;
-    }
-
     setActive(value);
   };
 
@@ -377,11 +429,14 @@ const Preview = ({ preview, sessionId }) => {
 
         <div className="overflow-y-auto flex-1 bg-gray-50 p-4 space-y-3">
           {filteredValues.map((value) => {
-            const isSheetValid = isValidSheet(value.sheet);
-            const cellPattern = /^[A-Z]+\d+$/i;
-            const allCellsValid = value.cells.every(cell => cellPattern.test(cell));
-            const isClickable = isSheetValid && allCellsValid;
             const isActive = active?.id === value.id;
+            const isClickable = value.canHighlight;
+
+            // Determine what warnings to show
+            const hasMultipleSheets = value.sheetInfo.hasMultipleSheets;
+            const hasInvalidSheets = value.sheetInfo.sheets.length > 0 && !value.sheetInfo.allValid;
+            const hasInvalidCells = value.hasInvalidCellFormat;
+            const hasNoData = !value.rawSheetName && !value.rawCellRef;
 
             return (
               <button
@@ -438,23 +493,21 @@ const Preview = ({ preview, sessionId }) => {
                       <span className="text-gray-900 font-medium">{value?.id?.split("_")?.[1] ?? ""}</span>
                     </div>
                   </div>
-                  <div className="bg-blue-50/50 px-2.5 py-1.5 rounded-md border border-blue-100">
-                    <span className="font-semibold text-gray-700">Excel Source:</span>{' '}
-                    <span className="text-gray-900 font-medium font-mono text-xs">
-                      {value.sheet} : {value.cellsDisplay}
-                    </span>
-                    {value.cells.length > 1 && (
-                      <span className="ml-1.5 text-blue-700 font-semibold text-xs">
-                        ({value.cells.length} cells)
+
+                  {/* Excel Source with appropriate display based on validity */}
+                  {!hasNoData && (
+                    <div className="bg-blue-50/50 px-2.5 py-1.5 rounded-md border border-blue-100">
+                      <span className="font-semibold text-gray-700">Excel Source:</span>{' '}
+                      <span className="text-gray-900 font-medium font-mono text-xs">
+                        {value.rawSheetName || '(No sheet)'} : {value.cellsDisplay || '(No cells)'}
                       </span>
-                    )}
-                    {!isSheetValid && (
-                      <span className="ml-1.5 text-red-600 font-semibold">(Invalid sheet)</span>
-                    )}
-                    {!allCellsValid && (
-                      <span className="ml-1.5 text-red-600 font-semibold">(Invalid cells)</span>
-                    )}
-                  </div>
+                      {value.cells.length > 1 && !hasInvalidCells && (
+                        <span className="ml-1.5 text-blue-700 font-semibold text-xs">
+                          ({value.cells.length} cells)
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {value.excelValue && value.excelValue !== value.display && (
@@ -466,19 +519,43 @@ const Preview = ({ preview, sessionId }) => {
                   </div>
                 )}
 
+                {/* Warning messages for invalid data */}
                 {!isClickable && (
                   <div className="mt-3 bg-red-50 border border-red-200 rounded-md px-3 py-2.5">
-                    <div className="text-xs text-red-700">
-                      <span className="font-semibold block mb-1">⚠️ Cannot highlight</span>
-                      {!isSheetValid && <div className="text-red-600">Sheet "{value.sheet}" not found</div>}
-                      {!allCellsValid && (
-                        <div className="text-red-600">Invalid cell format: {value.rawCellRef}</div>
+                    <div className="text-xs text-red-700 space-y-1">
+                      <span className="font-semibold block mb-1">⚠️ Cannot auto-highlight in Excel</span>
+
+                      {hasNoData && (
+                        <div className="text-red-600">No sheet or cell information provided</div>
                       )}
+
+                      {hasMultipleSheets && (
+                        <div className="text-red-600">
+                          Multiple sheets detected: {value.sheetInfo.sheets.join(', ')}
+                        </div>
+                      )}
+
+                      {hasInvalidSheets && !hasMultipleSheets && (
+                        <div className="text-red-600">
+                          Sheet "{value.rawSheetName}" not found in Excel file
+                        </div>
+                      )}
+
+                      {hasInvalidCells && (
+                        <div className="text-red-600">
+                          Invalid cell format: {value.rawCellRef}
+                        </div>
+                      )}
+
+                      <div className="text-red-600 italic mt-1 pt-1 border-t border-red-200">
+                        Please use the AI Analysis below to manually locate this value in the Excel viewer
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {isActive && value.auditReasoning && (
+                {/* Always show AI Analysis if available */}
+                {value.auditReasoning && (
                   <div className="mt-3 bg-blue-50 border border-blue-200 rounded-md px-3 py-2.5">
                     <div className="text-xs">
                       <span className="font-semibold text-blue-900 block mb-1">AI Analysis</span>
