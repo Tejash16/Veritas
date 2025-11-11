@@ -113,13 +113,6 @@ const LoginForm = ({ onLogin, loading, error }) => {
         </p>
       </div>
 
-      {/* Error Alert */}
-      {error && (
-        <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
-          <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-          <span className="text-sm font-medium text-red-700">{error}</span>
-        </div>
-      )}
 
       {/* Form */}
       <form onSubmit={handleSubmit} className="space-y-5">
