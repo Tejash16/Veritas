@@ -23,7 +23,6 @@ import io
 # Enhanced imports for comprehensive extraction
 from app.services.enhanced_ai_service import enhanced_gemini_service
 from app.services.excel_service import excel_service  # This now uses ComprehensiveExcelService
-from decouple import config
 from app.api.excel import router as excel_router
 
 
