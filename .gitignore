@@ -1,7 +1,3 @@
-# ============================================
-# Veritas AI Auditor - Project .gitignore
-# ============================================
-
 # ============ CRITICAL SECURITY ============
 # NEVER commit these files - they contain secrets and sensitive data!
 *.env
@@ -125,3 +121,6 @@ tmp/
 
 # ============ Git ============
 *.orig
+
+# ============ Claude File ============
+CLAUDE.md
