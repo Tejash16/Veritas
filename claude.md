@@ -40,54 +40,75 @@ veritas-dev/
 ├── backend/
 │   ├── app/
 │   │   ├── api/              # API route handlers
+│   │   │   ├── __init__.py
 │   │   │   ├── auth.py       # Authentication endpoints
 │   │   │   ├── upload.py     # File upload endpoints
 │   │   │   ├── audit.py      # Audit endpoints
-│   │   │   ├── reports.py    # Report generation
 │   │   │   └── excel.py      # Excel viewer endpoints
 │   │   ├── services/         # Business logic layer
-│   │   │   ├── ai_service.py
-│   │   │   ├── enhanced_ai_service.py
-│   │   │   ├── pdf_service.py
-│   │   │   ├── excel_service.py
-│   │   │   ├── audit_service.py
-│   │   │   ├── mapping_service.py
-│   │   │   └── report_service.py
-│   │   ├── models/           # Database models
-│   │   │   ├── user.py
-│   │   │   ├── document.py
-│   │   │   └── audit.py
+│   │   │   ├── __init__.py
+│   │   │   ├── ai_service.py          # AI document extraction service
+│   │   │   ├── enhanced_ai_service.py # Enhanced AI service with advanced features
+│   │   │   ├── pdf_service.py         # PDF processing service
+│   │   │   ├── excel_service.py       # Excel processing service
+│   │   │   ├── audit_service.py       # Main audit orchestration service
+│   │   │   └── audit/                 # Specialized audit modules
+│   │   │       ├── excel_analysis.py  # Excel data analysis and extraction
+│   │   │       ├── fuzzy_matching.py  # Fuzzy matching algorithms
+│   │   │       └── pdf_analysis.py    # PDF data analysis and extraction
+│   │   ├── models/           # Database models (SQLAlchemy)
+│   │   │   ├── __init__.py
+│   │   │   └── document.py   # Document model for tracking uploads and audits
 │   │   ├── utils/            # Utility functions
-│   │   │   ├── file_handler.py
-│   │   │   ├── security.py
-│   │   │   └── metrics.py
+│   │   │   ├── __init__.py
+│   │   │   ├── security.py   # Security utilities (JWT, password hashing)
+│   │   │   └── metrics.py    # Performance and audit metrics
 │   │   ├── database/         # Database configuration
-│   │   ├── config.py         # Application configuration
+│   │   │   ├── __init__.py   # Database initialization and session management
+│   │   │   └── database.py   # Database connection setup
+│   │   ├── config.py         # Application configuration (environment variables)
+│   │   ├── database.py       # Database utilities and helpers
 │   │   └── main.py           # FastAPI application entry point
-│   ├── uploads/              # Uploaded files storage
+│   ├── uploads/              # Uploaded files storage (gitignored)
+│   ├── faiss_db/             # FAISS vector database storage
+│   ├── veritas.db            # SQLite database file (dev environment)
 │   ├── requirements.txt      # Python dependencies
-│   └── .env                  # Environment variables
+│   └── .env                  # Environment variables (gitignored)
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── Common/       # Shared components
-│   │   │   ├── Dashboard/    # Dashboard components
-│   │   │   ├── Upload/       # File upload components
-│   │   │   ├── Validation/   # Validation UI components
-│   │   │   └── Viewer/       # Document viewer components
+│   │   │   ├── Common/           # Shared/reusable components
+│   │   │   │   ├── ErrorBoundary.jsx  # Error boundary for React error handling
+│   │   │   │   ├── Header.jsx         # Application header/navigation
+│   │   │   │   ├── LoadingSpinner.jsx # Loading indicator component
+│   │   │   │   └── LoginForm.jsx      # Login form component
+│   │   │   ├── Dashboard/        # Dashboard and audit results components
+│   │   │   │   ├── AuditDashboard.jsx   # Main audit dashboard
+│   │   │   │   ├── DiscrepancyList.jsx  # List of validation discrepancies
+│   │   │   │   └── Preview.jsx          # Document preview component
+│   │   │   ├── Upload/           # File upload components
+│   │   │   │   └── EnhancedFileUpload.jsx  # Drag-and-drop file upload
+│   │   │   ├── Validation/       # Validation UI components
+│   │   │   │   └── InteractiveValidation.jsx  # Interactive validation review
+│   │   │   └── Viewer/           # Document viewer components
+│   │   │       └── ExcelViewer.jsx  # Excel file viewer with navigation
 │   │   ├── services/         # API service layer
-│   │   │   ├── api.js        # Main API client
-│   │   │   ├── auth.js       # Auth service
-│   │   │   └── fileService.js
+│   │   │   ├── api.js        # Main API client with axios configuration
+│   │   │   └── auth.js       # Authentication service
 │   │   ├── hooks/            # Custom React hooks
-│   │   ├── utils/            # Utility functions
-│   │   ├── App.jsx           # Main application component
-│   │   └── index.js          # Application entry point
+│   │   │   └── useExcelTiles.js  # Hook for Excel tile navigation
+│   │   ├── App.jsx           # Main application component with routing
+│   │   ├── App.css           # Global application styles (legacy, use Tailwind instead)
+│   │   ├── index.css         # Base styles and Tailwind imports
+│   │   └── main.jsx          # Application entry point (Vite)
+│   ├── public/               # Static assets
 │   ├── package.json          # Node dependencies
-│   ├── vite.config.js        # Vite configuration
-│   └── tailwind.config.js    # Tailwind configuration
-├── docs/                     # Documentation
-├── scripts/                  # Build and deployment scripts
+│   ├── vite.config.js        # Vite build configuration
+│   ├── tailwind.config.js    # Tailwind CSS configuration
+│   ├── postcss.config.js     # PostCSS configuration
+│   └── eslint.config.js      # ESLint configuration
+├── .gitignore                # Git ignore rules
+├── CLAUDE.md                 # Project guidelines and instructions (this file)
 └── README.md                 # Project documentation
 ```
 
@@ -99,6 +120,55 @@ veritas-dev/
 4. **Comprehensive Auditing**: Context-aware validation with detailed discrepancy analysis
 5. **Multi-Format Reporting**: Interactive dashboards and detailed reports
 6. **Enterprise Security**: JWT authentication, secure file storage, input validation
+
+## Architecture Notes
+
+### Backend Architecture
+
+The backend follows a layered architecture pattern:
+
+1. **API Layer** (`app/api/`): FastAPI route handlers that receive HTTP requests and return responses. Keep these thin - they should primarily handle request validation and delegate to services.
+
+2. **Service Layer** (`app/services/`): Contains all business logic. Services are organized by domain:
+   - **Core Services**: `ai_service.py`, `enhanced_ai_service.py`, `pdf_service.py`, `excel_service.py`
+   - **Audit Services**: Specialized audit logic is modularized in the `audit/` subdirectory:
+     - `excel_analysis.py`: Excel-specific data extraction and analysis
+     - `pdf_analysis.py`: PDF-specific data extraction and analysis
+     - `fuzzy_matching.py`: Fuzzy string matching algorithms for validation
+   - **Orchestration**: `audit_service.py` coordinates between the specialized audit modules
+
+3. **Data Layer** (`app/models/`, `app/database/`): SQLAlchemy models and database configuration. Currently uses a simple document-based model to track uploads and audit sessions.
+
+4. **Utilities** (`app/utils/`): Cross-cutting concerns like security (JWT, hashing) and metrics tracking.
+
+5. **Vector Database** (`faiss_db/`): FAISS vector database for semantic search and document similarity matching.
+
+### Frontend Architecture
+
+The frontend is a single-page application (SPA) built with React and follows a component-based architecture:
+
+1. **Component Organization**: Components are organized by feature/domain:
+   - `Common/`: Shared components used across the application
+   - `Dashboard/`: Audit results and analytics visualization
+   - `Upload/`: File upload interface with drag-and-drop
+   - `Validation/`: Interactive validation review interface
+   - `Viewer/`: Document viewing components
+
+2. **Service Layer** (`services/`): Centralized API communication using axios with interceptors for authentication.
+
+3. **Custom Hooks** (`hooks/`): Reusable React hooks for common patterns like Excel navigation.
+
+4. **State Management**: Uses React hooks (useState, useEffect, useContext) for state management. State is kept as close to where it's used as possible.
+
+### Key Architectural Decisions
+
+1. **Modular Audit System**: The audit logic is split into specialized modules (`services/audit/`) to maintain separation of concerns and make it easier to enhance individual components.
+
+2. **Single Document Model**: Simplified database schema with a single `document.py` model that tracks all upload and audit metadata. Authentication may be handled separately or in-memory for development.
+
+3. **Vector Search Integration**: FAISS database integration enables semantic search and similarity matching for improved validation accuracy.
+
+4. **Stateless API**: FastAPI backend is stateless, relying on JWT tokens for authentication and database for persistence.
 
 ## Coding Guidelines
 
