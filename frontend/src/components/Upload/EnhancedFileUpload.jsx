@@ -3,7 +3,7 @@ import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload, CheckCircle, X, FileText, Table, Brain,
-  ArrowRight, Zap, Users
+  ArrowRight
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -397,7 +397,6 @@ const EnhancedFileUpload = () => {
           <div className="mt-16 pt-8 border-t border-gray-200">
             <div className="flex flex-col sm:flex-row items-center justify-center gap-6 text-xs text-gray-500">
               <div className="flex items-center gap-2">
-                <Brain className="h-3.5 w-3.5" />
                 <span>Powered by Orbicle Labs Pvt. Ltd.</span>
               </div>
               <div className="flex items-center gap-2">

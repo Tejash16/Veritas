@@ -59,9 +59,9 @@ const Preview = ({ preview, sessionId }) => {
       return { sheets: [], hasMultipleSheets: false, allValid: false };
     }
 
-    // Split by common delimiters: comma, semicolon, pipe, or "and"
+    // Split by common delimiters: comma, exclamation mark, pipe, or "and"
     const sheets = sheetName
-      .split(/[,;|]|\s+and\s+/i)
+      .split(/[,!|]|\s+and\s+/i)
       .map(s => s.trim())
       .filter(s => s.length > 0);
 
@@ -186,37 +186,21 @@ const Preview = ({ preview, sessionId }) => {
         setLoading(true);
         setError(null);
 
+        // Get audit results with Excel file information included
         const auditResults = await enhancedApiService.getAuditResults(sessionId);
 
+        // Extract upload session ID
         const uploadSessionIdFromAudit = auditResults.upload_session_id;
-        if (!uploadSessionIdFromAudit) {
-          throw new Error('Upload session ID not found in audit results');
+        if (uploadSessionIdFromAudit) {
+          setUploadSessionId(uploadSessionIdFromAudit);
         }
 
-        setUploadSessionId(uploadSessionIdFromAudit);
-
-        const validationData = await enhancedApiService.getValidationData(uploadSessionIdFromAudit);
-
-        if (validationData.excel_documents || validationData.excel_file_id) {
-          try {
-            const fileId = validationData.excel_file_id || validationData.excel_documents[0]?.file_id;
-            if (fileId) {
-              const meta = await enhancedApiService.getExcelMeta(fileId);
-              const sheets = meta.sheets?.map(s => s.name) || [];
-              setAvailableSheets(sheets);
-              if (sheets.length > 0) {
-                setDefaultSheet(sheets[0]);
-              }
-            }
-          } catch (err) {
-            // Sheet loading failed
-          }
-        }
-
-        if (validationData.excel_file_id) {
-          setExcelFileId(validationData.excel_file_id);
-        } else if (validationData.excel_documents?.[0]?.file_id) {
-          setExcelFileId(validationData.excel_documents[0].file_id);
+        // Set Excel file ID directly from audit results
+        // Sheet metadata will be loaded by ExcelViewer component
+        if (auditResults.excel_file_id) {
+          setExcelFileId(auditResults.excel_file_id);
+        } else if (auditResults.excel_documents?.[0]?.file_id) {
+          setExcelFileId(auditResults.excel_documents[0].file_id);
         } else {
           setError('No Excel file found for this session');
         }
@@ -230,6 +214,13 @@ const Preview = ({ preview, sessionId }) => {
 
     loadExcelData();
   }, [sessionId]);
+
+  // Callback to receive sheet metadata from ExcelViewer
+  const handleSheetsLoaded = React.useCallback((sheets) => {
+    setAvailableSheets(sheets);
+    // Set default sheet to the first one if not already set
+    setDefaultSheet(prevSheet => prevSheet || (sheets.length > 0 ? sheets[0] : null));
+  }, []);
 
   const getStatusClass = (status) => {
     const statusLower = status?.toLowerCase();
@@ -573,13 +564,14 @@ const Preview = ({ preview, sessionId }) => {
 
         {/* RIGHT PANEL: Excel Viewer */}
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
-          {excelFileId && activeSheetToShow ? (
+          {excelFileId ? (
             <div className="flex-1 w-full">
               <ExcelViewer
                 fileId={excelFileId}
                 activeSheet={activeSheetToShow}
                 highlightedCells={highlightedCellsToShow}
                 height={600}
+                onSheetsLoaded={handleSheetsLoaded}
               />
             </div>
           ) : (

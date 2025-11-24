@@ -33,6 +33,7 @@ export default function ExcelViewer({
   activeSheet,
   highlightedCells = [],
   onSheetChange,
+  onSheetsLoaded,
   height = 600,
   width
 }) {
@@ -112,10 +113,16 @@ export default function ExcelViewer({
     getExcelMeta(fileId)
       .then((data) => {
         // console.log('[ExcelViewer] Loaded meta:', data);
-        setMeta(data.sheets || []);
+        const sheets = data.sheets || [];
+        setMeta(sheets);
 
-        if (!sheet && data.sheets?.length > 0) {
-          const firstSheet = activeSheet || data.sheets[0].name;
+        // Notify parent component of loaded sheets
+        if (onSheetsLoaded && sheets.length > 0) {
+          onSheetsLoaded(sheets.map(s => s.name));
+        }
+
+        if (!sheet && sheets.length > 0) {
+          const firstSheet = activeSheet || sheets[0].name;
           setSheet(firstSheet);
         }
 
@@ -126,6 +133,7 @@ export default function ExcelViewer({
         setError("Failed to load Excel file");
         setLoading(false);
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileId]);
 
   useEffect(() => {

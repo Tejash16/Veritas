@@ -89,21 +89,9 @@ class EnhancedApiService {
     return response;
   }
 
-  // Direct Validation Operations
-  async getValidationData(sessionId) {
-    const response = await this.client.get(`/validation/data/${sessionId}`);
-    return response;
-  }
-
   // Audit Results
   async getAuditResults(auditSessionId) {
     const response = await this.client.get(`/audit/results/${auditSessionId}`);
-    return response;
-  }
-
-  // Statistics
-  async getStats() {
-    const response = await this.client.get('/documents/stats');
     return response;
   }
 
@@ -133,17 +121,6 @@ class EnhancedApiService {
     });
     return response;
   }
-
-  async getExcelSpotlight({ fileId, sheet, cell }) {
-    const response = await this.client.get(`/excel/spotlight`, {
-      params: {
-        file_id: fileId,
-        sheet,
-        cell
-      }
-    });
-    return response;
-  }
 }
 
 // Export both names for backward compatibility
@@ -161,6 +138,3 @@ export async function getExcelPage(params) {
   return apiService.getExcelPage(params);
 }
 
-export async function getExcelSpotlight(params) {
-  return apiService.getExcelSpotlight(params);
-}
