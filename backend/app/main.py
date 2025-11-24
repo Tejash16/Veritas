@@ -1100,54 +1100,49 @@ async def get_direct_audit_results(
         DirectAuditSession.audit_session_id == audit_session_id,
         DirectAuditSession.user_id == current_user.user_id
     ).first()
-    
+
     if not audit_session:
         raise HTTPException(status_code=404, detail="Audit session not found")
-    
+
+    # Get the upload session to retrieve Excel file information
+    upload_session = db.query(EnhancedUploadSession).filter(
+        EnhancedUploadSession.session_id == audit_session.upload_session_id,
+        EnhancedUploadSession.user_id == current_user.user_id
+    ).first()
+
+    # Get Excel documents for the viewer
+    excel_file_id = None
+    excel_documents = []
+    if upload_session and upload_session.excel_document_ids:
+        excel_docs = db.query(Document).filter(
+            Document.file_id.in_(upload_session.excel_document_ids)
+        ).all()
+
+        if excel_docs:
+            excel_file_id = excel_docs[0].file_id  # Use first Excel file for viewer
+            excel_documents = [
+                {
+                    "file_id": doc.file_id,
+                    "filename": doc.filename,
+                    "file_path": doc.file_path
+                }
+                for doc in excel_docs
+            ]
+
     return {
         "audit_session_id": audit_session.audit_session_id,
         "upload_session_id": audit_session.upload_session_id,
         "status": audit_session.status,
         "approach": "comprehensive_direct_validation",
-        "ai_model": "gemini-2.5-pro-comprehensive",
+        "ai_model": "gemini-2.5-pro",
         "created_date": audit_session.created_date.isoformat(),
         "completion_date": audit_session.completion_date.isoformat() if audit_session.completion_date else None,
         "validated_pdf_values": audit_session.validated_pdf_values,
         "validated_excel_values": audit_session.validated_excel_values,
         "audit_results": audit_session.audit_results,
-        "comprehensive_audit_metadata": audit_session.comprehensive_audit_metadata
-    }
-
-# Statistics and Health
-@app.get("/api/documents/stats")
-async def get_enhanced_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    total_docs = db.query(Document).filter(Document.user_id == current_user.user_id).count()
-    pdf_count = db.query(Document).filter(
-        Document.user_id == current_user.user_id,
-        Document.document_type == "pdf"
-    ).count()
-    excel_count = db.query(Document).filter(
-        Document.user_id == current_user.user_id,
-        Document.document_type == "excel"
-    ).count()
-    
-    return {
-        "user": current_user.username,
-        "approach": "comprehensive_direct_value_validation",
-        "user_stats": {
-            "total_documents": total_docs,
-            "pdf_documents": pdf_count,
-            "excel_documents": excel_count
-        },
-        "ai_model": "gemini-2.5-pro-comprehensive",
-        "ai_status": "operational",
-        "comprehensive_mode": settings.is_comprehensive_mode,
-        "extraction_capabilities": {
-            "max_sheets_per_workbook": settings.max_sheets_per_workbook,
-            "max_rows_per_sheet": settings.max_rows_per_sheet,
-            "max_cols_per_sheet": settings.max_cols_per_sheet,
-            "artificial_limits_removed": True
-        }
+        "comprehensive_audit_metadata": audit_session.comprehensive_audit_metadata,
+        "excel_file_id": excel_file_id,
+        "excel_documents": excel_documents
     }
 
 if __name__ == "__main__":

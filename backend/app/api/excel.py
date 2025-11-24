@@ -170,34 +170,3 @@ def excel_page(
         raise
     except Exception as e:
         raise HTTPException(400, detail=f"Read error: {str(e)}")
-
-
-@router.get("/spotlight", response_model=SpotlightResponse)
-def excel_spotlight(file_id: str, sheet: str, cell: str):
-    """
-    Quick helper to get row/col for a specific cell (for centering).
-    GET /api/excel/spotlight?file_id=xxx&sheet=Sheet1&cell=B5
-    """
-    path = resolve_excel_path(file_id)
-    
-    try:
-        r, c = a1_to_rc(cell)
-        
-        wb = load_workbook(path, read_only=True, data_only=True)
-        
-        if sheet not in wb.sheetnames:
-            wb.close()
-            raise HTTPException(404, detail=f"Sheet not found: {sheet}")
-        
-        ws = wb[sheet]
-        
-        # Clamp to bounds
-        r = max(1, min(r, ws.max_row or 1))
-        c = max(1, min(c, ws.max_column or 1))
-        
-        wb.close()
-        
-        return SpotlightResponse(sheet=sheet, row=r, col=c)
-    
-    except Exception as e:
-        raise HTTPException(400, detail=f"Spotlight error: {str(e)}")
