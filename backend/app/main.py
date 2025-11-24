@@ -444,8 +444,6 @@ async def upload_documents_enhanced(
         "message": f"Successfully uploaded {len(uploaded_documents)} files for comprehensive analysis (no previous files deleted)."
     }
 
-
-
 # ENHANCED Document Processing with Comprehensive Extraction
 @app.post("/api/process/comprehensive/{session_id}")
 async def process_documents_comprehensive(
