@@ -221,7 +221,7 @@ class EnhancedGeminiService:
                 "excel_match": {{
                     "source_cell": "YourSheetName!B5",
                     "Excel_Cell_used_for_match": "B5",  (if Excel_Cell_used_for_match is more then one cell then follow B5,O10 pattern)
-                    "Source_Sheet": "YourSheetName",    (if Source_Sheet is more then one sheet then follow yourSheetName,yourSheetName pattern)
+                    "Source_Sheet": "YourSheetName",
                     "excel_value": "2759",
                     "match_confidence": 0.95,
                     "calculation_basis": "direct_match|calculated|inferred",

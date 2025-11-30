@@ -27,6 +27,7 @@ venv/
 env/
 backend/venv/
 backend/env/
+backend/.venv/
 
 # ============ FAISS Vector Database ============
 # Generated FAISS index and context files

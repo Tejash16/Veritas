@@ -775,3 +775,4 @@ The frontend is a single-page application (SPA) built with React and follows a c
 ---
 
 **Note**: This document should be updated as the project evolves. Keep it synchronized with actual implementation.
+- always warn about the context remaining and before starting a new task make sure the left over context is enough for the task or not. if not ask the user to use compact
