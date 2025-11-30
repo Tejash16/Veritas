@@ -324,10 +324,10 @@ const EnhancedFileUpload = () => {
           )}
 
           {/* Process Overview */}
-          <div className="mt-16 border-t border-gray-200 pt-12">
+          <div className="mt-16 border-t border-gray-200 pt-8 -mb-8">
             <div className="mb-8">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Validation Process</h3>
-              <p className="text-sm text-gray-600">Automated document validation in four steps</p>
+              <h3 className="text-lg font-semibold text-gray-900 mb-2 text-center">Validation Process</h3>
+              <p className="text-sm text-gray-600 text-center">Automated document validation in four steps</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-8">
@@ -394,7 +394,7 @@ const EnhancedFileUpload = () => {
           </div>
 
           {/* Footer */}
-          <div className="mt-16 pt-8 border-t border-gray-200">
+          <div className="mt-16 pt-12 border-t border-gray-200">
             <div className="flex flex-col sm:flex-row items-center justify-center gap-6 text-xs text-gray-500">
               <div className="flex items-center gap-2">
                 <span>Powered by Orbicle Labs Pvt. Ltd.</span>

@@ -3,8 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   X, Edit3, AlertTriangle, TrendingUp, ArrowRight, CheckCircle, Play,
   FileText, Save, Table,
-  Filter, Search, Download, RefreshCw,
-  ChevronDown, ChevronUp, SortAsc, SortDesc
+  Filter, Search, Download, RefreshCw, SortAsc, SortDesc
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
