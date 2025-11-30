@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { User, Lock, Eye, EyeOff, CheckCircle2, Loader, AlertCircle } from 'lucide-react';
+import { User, Lock, Eye, EyeOff, CheckCircle2, Loader } from 'lucide-react';
 
 const LoginForm = ({ onLogin, loading, error }) => {
   const [credentials, setCredentials] = useState({ username: '', password: '' });

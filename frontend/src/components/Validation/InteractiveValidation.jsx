@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  X, Edit3, AlertTriangle, TrendingUp, ArrowRight, CheckCircle, Play,
-  FileText, Save, Table,
+  X, AlertTriangle, TrendingUp, ArrowRight, CheckCircle, Play,
+  FileText, Table,
   Filter, Search, Download, RefreshCw, SortAsc, SortDesc
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -144,7 +144,7 @@ const ComprehensiveValidation = () => {
     try {
       // console.log('[Comprehensive] Loading validation data for session:', sessionId);
 
-      const data = await apiService.client.get(`/validation/data/${sessionId}`);
+      const data = await apiService.getValidationData(sessionId);
       // console.log('[Comprehensive] Validation data loaded:', data);
 
       setValidationData(data);
@@ -322,28 +322,6 @@ const ComprehensiveValidation = () => {
     setHoveredValueId(hoveredValue?.id || null);
   };
 
-  const handlePdfValueEdit = async (valueId, newData) => {
-    try {
-      await apiService.client.post(`/validation/update-pdf-value/${sessionId}`, {
-        value_id: valueId,
-        updates: newData
-      });
-
-      setPdfValues(prev =>
-        prev.map(val =>
-          val.id === valueId
-            ? { ...val, ...newData, user_modified: true }
-            : val
-        )
-      );
-
-      toast.success('PDF value updated successfully');
-    } catch (error) {
-      // console.error('[Comprehensive] Failed to update PDF value:', error);
-      toast.error('Failed to update PDF value: ' + error.message);
-    }
-  };
-
   const startDirectAudit = async () => {
     if (pdfValues.length === 0) {
       toast.error('Need both PDF and Excel values to start audit');
@@ -356,7 +334,7 @@ const ComprehensiveValidation = () => {
       // console.log('[Comprehensive Audit] Starting direct comprehensive audit...');
       // console.log(`[Comprehensive Audit] Auditing ${pdfValues.length} PDF values against ${getExcelValuesCount()} Excel values`);
 
-      const auditResponse = await apiService.client.post(`/validation/start-direct-audit/${sessionId}`);
+      const auditResponse = await apiService.startDirectAudit(sessionId);
 
       // Navigate to results
       navigate(`/audit/${auditResponse.audit_session_id}`, {
@@ -701,7 +679,6 @@ const ComprehensiveValidation = () => {
                 allValues={pdfValues.length}
                 selectedValueId={selectedValueId}
                 onValueSelect={setSelectedValueId}
-                onValueEdit={handlePdfValueEdit}
                 pagination={pagination}
                 setPagination={setPagination}
                 totalPages={totalPages}
@@ -842,11 +819,9 @@ const InteractiveDocumentViewer = ({
 };
 
 const ComprehensivePdfValuesPanel = ({
-  pdfValues, totalValues, allValues, selectedValueId, onValueSelect, onValueEdit,
+  pdfValues, totalValues, allValues, selectedValueId, onValueSelect,
   pagination, setPagination, totalPages
 }) => {
-  const [editingValue, setEditingValue] = useState(null);
-
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm grid grid-rows-[auto_1fr] h-[570px]">
       <div className="px-6 py-5 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
@@ -884,13 +859,6 @@ const ComprehensivePdfValuesPanel = ({
             value={value}
             isSelected={selectedValueId === value.id}
             onSelect={onValueSelect}
-            onEdit={(newData) => {
-              onValueEdit(value.id, newData);
-              setEditingValue(null);
-            }}
-            onStartEdit={() => setEditingValue(value)}
-            isEditing={editingValue?.id === value.id}
-            onCancelEdit={() => setEditingValue(null)}
           />
         ))}
 
@@ -910,61 +878,13 @@ const ComprehensivePdfValuesPanel = ({
   );
 };
 
-const PdfValueCard = ({ value, isSelected, onSelect, onEdit, onStartEdit, isEditing, onCancelEdit }) => {
-  const [editData, setEditData] = useState({
-    value: value.value || '',
-    business_context: value.business_context?.semantic_meaning || ''
-  });
-
+const PdfValueCard = ({ value, isSelected, onSelect }) => {
   const getConfidenceColor = (confidence) => {
     if (!confidence) return 'bg-gray-100 text-gray-700';
     if (confidence >= 0.8) return 'bg-green-100 text-green-700';
     if (confidence >= 0.6) return 'bg-yellow-100 text-yellow-700';
     return 'bg-red-100 text-red-700';
   };
-
-  if (isEditing) {
-    return (
-      <div className="p-6 border-b border-gray-200 bg-blue-50/30 border-l-4 border-l-blue-600">
-        <div className="space-y-3">
-          <div>
-            <label className="block text-sm font-medium text-gray-900 mb-2">Value</label>
-            <input
-              type="text"
-              value={editData.value}
-              onChange={(e) => setEditData({ ...editData, value: e.target.value })}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-all"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-900 mb-2">Business Context</label>
-            <textarea
-              value={editData.business_context}
-              onChange={(e) => setEditData({ ...editData, business_context: e.target.value })}
-              rows={2}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-all"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              onClick={onCancelEdit}
-              className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 flex items-center gap-2 transition-colors duration-150"
-            >
-              <X className="h-4 w-4" />
-              Cancel
-            </button>
-            <button
-              onClick={() => onEdit(editData)}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 flex items-center gap-2 transition-colors duration-150"
-            >
-              <Save className="h-4 w-4" />
-              Save
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
@@ -998,16 +918,6 @@ const PdfValueCard = ({ value, isSelected, onSelect, onEdit, onStartEdit, isEdit
             <span>{value.business_context?.business_category}</span>
           </div>
         </div>
-
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onStartEdit();
-          }}
-          className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
-        >
-          <Edit3 className="h-4 w-4" />
-        </button>
       </div>
     </div>
   );

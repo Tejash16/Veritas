@@ -121,6 +121,17 @@ class EnhancedApiService {
     });
     return response;
   }
+
+  // Validation operations
+  async getValidationData(sessionId) {
+    const response = await this.client.get(`/validation/data/${sessionId}`);
+    return response;
+  }
+
+  async startDirectAudit(sessionId) {
+    const response = await this.client.post(`/validation/start-direct-audit/${sessionId}`);
+    return response;
+  }
 }
 
 // Export both names for backward compatibility
