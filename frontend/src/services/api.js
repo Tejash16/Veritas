@@ -72,7 +72,7 @@ class EnhancedApiService {
     const response = await this.client.get('/auth/validate');
     return response;
   }
-
+ 
   // Enhanced document operations
   async uploadDocuments(formData) {
     const response = await this.client.post('/upload/documents', formData, {
