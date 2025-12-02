@@ -1,10 +1,8 @@
 # app/api/excel.py
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from typing import List, Any, Tuple
+from typing import List, Any
 from openpyxl import load_workbook
-import os
-import re
 
 router = APIRouter()
 
@@ -40,22 +38,6 @@ def resolve_excel_path(file_id: str) -> str:
         detail=f"Excel file not found in uploads: {file_id}"
     )
 
-# ---- Utilities --------------------------------------------------
-_A1_PATTERN = re.compile(r"^([A-Za-z]+)(\d+)$")
-
-def a1_to_rc(a1: str) -> Tuple[int, int]:
-    """Convert A1 notation (e.g., 'B5') to (row, col) 1-based indices"""
-    m = _A1_PATTERN.match(a1.strip())
-    if not m:
-        raise HTTPException(400, detail=f"Invalid A1 notation: {a1}")
-    
-    letters, row = m.groups()
-    col = 0
-    for ch in letters.upper():
-        col = col * 26 + (ord(ch) - 64)
-    
-    return int(row), col
-
 # ---- Schemas ----------------------------------------------------
 class SheetMeta(BaseModel):
     name: str
@@ -73,11 +55,6 @@ class PageResponse(BaseModel):
     c0: int   # 1-based inclusive
     c1: int   # 1-based inclusive
     data: List[List[Any]]
-
-class SpotlightResponse(BaseModel):
-    sheet: str
-    row: int
-    col: int
 
 # ---- Endpoints --------------------------------------------------
 
