@@ -1,28 +1,23 @@
-from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, status, BackgroundTasks
+from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, Text, JSON, Float
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, JSON
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
+from typing import List, Dict, Any
 from datetime import datetime, timedelta, timezone
 import os
 import uuid
 import shutil
 import jwt
 import hashlib
-import json
-import asyncio
 import structlog
 import base64
-from PIL import Image
-import io
 
-# Enhanced imports for comprehensive extraction
+# Service imports
 from app.services.enhanced_ai_service import enhanced_gemini_service
-from app.services.excel_service import excel_service  # This now uses ComprehensiveExcelService
 from app.api.excel import router as excel_router
 
 
@@ -46,7 +41,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 log_comprehensive_settings()
 validate_comprehensive_settings()
 
-# Authentication utilities (unchanged)
+# Authentication utilities
 def hash_password(password: str) -> str:
     return hashlib.sha256((password + SECRET_KEY).encode()).hexdigest()
 
@@ -57,7 +52,6 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     to_encode = data.copy()
 
     now = datetime.now(timezone.utc)  # aware UTC
-    print("now:", now)
     expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
 
     to_encode.update({
@@ -86,7 +80,7 @@ engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
-# Enhanced Database Models (unchanged but documented)
+# Database Models
 class Document(Base):
     __tablename__ = "documents"
     
@@ -161,7 +155,7 @@ try:
 except Exception as e:
     logger.error(f"Database initialization failed: {e}")
 
-# Create default users (unchanged)
+# Create default users
 def create_default_users():
     db = SessionLocal()
     try:
@@ -176,11 +170,11 @@ def create_default_users():
             admin_user = User(
                 user_id=str(uuid.uuid4()),
                 username="admin",
-                email="admin@veritas.com", 
+                email="admin@veritas.com",
                 hashed_password=hash_password("admin123"),
                 role="admin"
             )
-            auditor_user = User(  # NEW USER
+            auditor_user = User(
                 user_id=str(uuid.uuid4()),
                 username="auditor",
                 email="auditor@veritas.com",
@@ -220,7 +214,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
 
-# Pydantic models (unchanged)
+# Pydantic models
 class LoginRequest(BaseModel):
     username: str
     password: str
@@ -297,7 +291,7 @@ async def health_check():
 
 app.include_router(excel_router, prefix="/api/excel", tags=["excel"])
 
-# Authentication (unchanged)
+# Authentication endpoints
 @app.post("/api/auth/login", response_model=LoginResponse)
 async def login(request: LoginRequest, db: Session = Depends(get_db)):
     """Enhanced authentication with detailed logging"""
@@ -340,7 +334,7 @@ async def validate_token(credentials: HTTPAuthorizationCredentials = Depends(sec
     
     return {"username": user.username, "email": user.email, "role": user.role}
 
-# Enhanced File Upload (unchanged from previous but with better logging)
+# File Upload
 @app.post("/api/upload/documents")
 async def upload_documents_enhanced(
     files: List[UploadFile] = File(...), 
@@ -517,9 +511,7 @@ async def process_documents_comprehensive(
                 excel_analyses[excel_doc.file_id] = excel_analysis
                 total_excel_values = excel_analysis.get("potential_sources", [])
                 all_excel_values = total_excel_values
-                
-                # (unchanged commented code)
-                
+
             except Exception as excel_error:
                 logger.error(f"Error processing Excel file {excel_doc.filename}: {excel_error}")
                 excel_doc.processing_status = "failed_partial"
@@ -622,7 +614,7 @@ async def process_documents_comprehensive(
         
         raise HTTPException(status_code=500, detail=f"Comprehensive processing failed: {str(e)}")
 
-# Direct Validation Endpoints (unchanged but enhanced logging)
+# Direct Validation Endpoints
 @app.get("/api/validation/data/{session_id}")
 async def get_validation_data(
     session_id: str,
@@ -711,8 +703,8 @@ async def get_validation_data(
     except Exception as e:
         logger.error(f"Failed to prepare validation data: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to prepare validation data: {str(e)}")
-    
-# Document preview generation (unchanged)
+
+# Document preview generation
 async def generate_document_preview(pdf_path: str) -> Dict[str, Any]:
     """Generate document preview with page images for validation UI"""
     try:
@@ -782,10 +774,7 @@ async def start_direct_audit(
     
     if len(pdf_values) == 0:
         raise HTTPException(status_code=400, detail="No PDF values available for audit")
-    
-    # if len(excel_values) == 0:
-    #     raise HTTPException(status_code=400, detail="No Excel values available for audit")
-    
+
     try:
         # Create direct audit session
         audit_session_id = str(uuid.uuid4())
@@ -823,10 +812,9 @@ async def start_direct_audit(
         # Run direct comprehensive audit
         audit_session.status = "running"
         db.commit()
-        
+
         start_time = datetime.now(timezone.utc)
-        # print(pdf_values)
-        
+
         # Use enhanced Gemini service for comprehensive direct audit
         audit_results = await enhanced_gemini_service.run_direct_comprehensive_audit(
             pdf_json_data=pdf_values
@@ -834,8 +822,8 @@ async def start_direct_audit(
         
         end_time = datetime.now(timezone.utc)
         audit_duration = (end_time - start_time).total_seconds()
-        
-        # Enhanced audit results with comprehensive metadata
+
+        # Prepare audit results with metadata
         enhanced_audit_results = {
             **audit_results,
             "audit_metadata": {
