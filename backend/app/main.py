@@ -12,6 +12,7 @@ import os
 import uuid
 import shutil
 import jwt
+from jwt.exceptions import PyJWTError, ExpiredSignatureError, InvalidSignatureError
 import hashlib
 import structlog
 import base64
@@ -20,26 +21,21 @@ import base64
 from app.services.enhanced_ai_service import enhanced_gemini_service
 from app.api.excel import router as excel_router
 
-
-# Import comprehensive configuration
-from app.config import settings, log_comprehensive_settings, validate_comprehensive_settings
+# Configuration using decouple
+from decouple import config
 
 # Logging setup
 logger = structlog.get_logger()
 
-# Configuration - now uses comprehensive settings
-UPLOAD_DIR = settings.UPLOAD_DIR
-DATABASE_URL = settings.DATABASE_URL
-SECRET_KEY = settings.SECRET_KEY
-ALGORITHM = settings.ALGORITHM
-ACCESS_TOKEN_EXPIRE_MINUTES = 1440
+# Configuration from environment variables
+UPLOAD_DIR = config('UPLOAD_DIR', default='./uploads')
+DATABASE_URL = config('DATABASE_URL', default='sqlite:///./veritas.db')
+SECRET_KEY = config('SECRET_KEY', default='your-secret-key-change-in-production')
+ALGORITHM = config('ALGORITHM', default='HS256')
+ACCESS_TOKEN_EXPIRE_MINUTES = config('ACCESS_TOKEN_EXPIRE_MINUTES', default=1440, cast=int)
 
 # Create upload directory
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-# Log comprehensive settings at startup
-log_comprehensive_settings()
-validate_comprehensive_settings()
 
 # Authentication utilities
 def hash_password(password: str) -> str:
@@ -70,9 +66,9 @@ def verify_token(credentials: HTTPAuthorizationCredentials) -> dict:
         if user_id is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
         return payload
-    except jwt.ExpiredSignatureError:
+    except ExpiredSignatureError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired")
-    except jwt.JWTError:
+    except (PyJWTError, InvalidSignatureError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
 # Database setup
@@ -248,9 +244,9 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 async def root():
     return {
         "message": "Veritas AI Auditor - Comprehensive Direct Validation Edition",
-        "version": "13.0.0", 
+        "version": "1.0.0", 
         "status": "operational",
-        "ai_model": "gemini-2.5-pro-comprehensive",
+        "ai_model": "gemini-2.5-pro",
         "features": [
             "comprehensive_gemini_pdf_extraction",
             "comprehensive_excel_extraction_no_limits", 
@@ -266,10 +262,7 @@ async def root():
             "pdf_extraction": "Enhanced coordinate mapping and value detection",
             "validation_ui": "Advanced filtering, pagination, and large dataset support",
             "audit_coverage": "100% comprehensive validation of all extracted values"
-        },
-        "demo_credentials": {"username": "demo", "password": "demo123"},
-        "comprehensive_mode": settings.is_comprehensive_mode,
-        "processing_limits": settings.get_processing_limits_summary()
+        }
     }
 
 @app.get("/health")
@@ -279,13 +272,6 @@ async def health_check():
         "service": "veritas-comprehensive-validation",
         "ai_model": "gemini-2.5-pro",
         "ai_enabled": enhanced_gemini_service.ai_enabled,
-        "comprehensive_mode": settings.is_comprehensive_mode,
-        "extraction_limits": {
-            "max_sheets": settings.max_sheets_per_workbook,
-            "max_rows_per_sheet": settings.max_rows_per_sheet,
-            "max_cols_per_sheet": settings.max_cols_per_sheet,
-            "excel_values_limit": settings.MAX_EXCEL_VALUES_IN_RESPONSE
-        },
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
