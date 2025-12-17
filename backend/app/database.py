@@ -89,10 +89,14 @@ class DirectAuditSession(Base):
     validated_excel_values = Column(JSON, nullable=True)
     audit_results = Column(JSON, nullable=True)
     created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    status = Column(String, default="pending")
+    status = Column(String, default="pending")  # pending, processing, completed, failed
     completion_date = Column(DateTime, nullable=True)
     # New field for comprehensive audit metadata
     comprehensive_audit_metadata = Column(JSON, nullable=True, default=None)
+    # Progress tracking fields
+    current_batch = Column(Integer, default=0)
+    total_batches = Column(Integer, default=0)
+    processing_message = Column(String, nullable=True, default=None)
 
 
 def initialize_database():

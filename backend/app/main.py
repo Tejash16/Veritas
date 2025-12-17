@@ -14,6 +14,8 @@ from jwt.exceptions import PyJWTError, ExpiredSignatureError, InvalidSignatureEr
 import hashlib
 import structlog
 import base64
+import asyncio
+import math
 
 # Service imports
 from app.services.enhanced_ai_service import enhanced_gemini_service
@@ -623,76 +625,45 @@ async def generate_document_preview(pdf_path: str) -> Dict[str, Any]:
         }
 
 
-# Comprehensive Direct Audit
-@app.post("/api/validation/start-direct-audit/{session_id}")
-async def start_direct_audit(
-    session_id: str,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Start direct comprehensive audit of ALL PDF vs ALL Excel values"""
-    logger.info(f"Starting COMPREHENSIVE direct audit for session: {session_id}")
-    
-    session = db.query(EnhancedUploadSession).filter(
-        EnhancedUploadSession.session_id == session_id,
-        EnhancedUploadSession.user_id == current_user.user_id
-    ).first()
-    
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-    
-    # Get validated values
-    pdf_values = session.validated_pdf_values or []
-    excel_values = session.validated_excel_values or []
-    
-    if len(pdf_values) == 0:
-        raise HTTPException(status_code=400, detail="No PDF values available for audit")
+async def process_audit_in_background(audit_session_id: str, pdf_values: list, excel_values, audit_metadata: dict):
+    """Background task to process audit and update database"""
+    from app.database import SessionLocal
+    db = SessionLocal()
 
     try:
-        # Create direct audit session
-        audit_session_id = str(uuid.uuid4())
-        audit_session = DirectAuditSession(
-            audit_session_id=audit_session_id,
-            upload_session_id=session_id,
-            user_id=current_user.user_id,
-            validated_pdf_values=pdf_values,
-            validated_excel_values=excel_values,
-            status="created"
-        )
-        
-        # Add comprehensive audit metadata
-        audit_metadata = {
-            "audit_type": "comprehensive_direct_validation",
-            "ai_model": "gemini-2.5-pro-comprehensive",
-            "pdf_values_count": len(pdf_values),
-            "excel_values_count": excel_values,
-            "total_values_to_audit": len(pdf_values),
-            "total_excel_sources_available": excel_values,
-            "extraction_approach": "comprehensive_no_limits",
-            "coverage_percentage": 100.0,
-            "initiated_by": current_user.username,
-            "start_timestamp": datetime.now(timezone.utc).isoformat()
-        }
-        
-        audit_session.comprehensive_audit_metadata = audit_metadata
-        
-        db.add(audit_session)
-        db.commit()
-        
-        logger.info(f"COMPREHENSIVE direct audit session created: {audit_session_id}")
-        logger.info(f"Auditing {len(pdf_values)} PDF values against {excel_values} Excel values")
-        
-        # Run direct comprehensive audit
-        audit_session.status = "running"
+        logger.info(f"Background audit processing started for: {audit_session_id}")
+
+        audit_session = db.query(DirectAuditSession).filter(
+            DirectAuditSession.audit_session_id == audit_session_id
+        ).first()
+
+        if not audit_session:
+            logger.error(f"Audit session not found: {audit_session_id}")
+            return
+
+        # Update status to processing
+        audit_session.status = "processing"
+        audit_session.processing_message = "Initializing audit process..."
         db.commit()
 
         start_time = datetime.now(timezone.utc)
 
-        # Use enhanced Gemini service for comprehensive direct audit
+        # Calculate batches
+        batch_size = 10
+        total_batches = math.ceil(len(pdf_values) / batch_size)
+
+        audit_session.total_batches = total_batches
+        audit_session.current_batch = 0
+        db.commit()
+
+        # Use enhanced Gemini service for comprehensive direct audit with progress updates
         audit_results = await enhanced_gemini_service.run_direct_comprehensive_audit(
-            pdf_json_data=pdf_values
+            pdf_json_data=pdf_values,
+            batch_size=batch_size,
+            db_session=db,
+            audit_session_id=audit_session_id
         )
-        
+
         end_time = datetime.now(timezone.utc)
         audit_duration = (end_time - start_time).total_seconds()
 
@@ -707,57 +678,157 @@ async def start_direct_audit(
                 "excel_comparison_scope": "comprehensive_all_sources",
                 "limitations_removed": [
                     "excel_extraction_limits",
-                    "mapping_bottlenecks", 
+                    "mapping_bottlenecks",
                     "artificial_cell_limits",
                     "sheet_count_restrictions"
                 ]
             }
         }
-        
+
         # Save results
         audit_session.audit_results = enhanced_audit_results
         audit_session.status = "completed"
         audit_session.completion_date = datetime.now(timezone.utc)
-        audit_session.comprehensive_audit_metadata.update({
-            "completion_timestamp": end_time.isoformat(),
-            "audit_duration_seconds": audit_duration
-        })
+        audit_session.processing_message = "Audit completed successfully"
+
+        if audit_session.comprehensive_audit_metadata:
+            audit_session.comprehensive_audit_metadata.update({
+                "completion_timestamp": end_time.isoformat(),
+                "audit_duration_seconds": audit_duration
+            })
+
         db.commit()
-        
+
         summary = audit_results.get("summary", {})
         matched = summary.get("matched", 0)
-        total_audited = summary.get("total_values_checked", 0)
-        accuracy = summary.get("overall_accuracy", 0)
-        
-        logger.info(f"COMPREHENSIVE direct audit completed: {audit_session_id}")
-        logger.info(f"Results: {matched}/{total_audited} values matched, {accuracy:.1f}% accuracy")
+        total_audited = summary.get("total", len(pdf_values))
+
+        logger.info(f"Background audit completed: {audit_session_id}")
+        logger.info(f"Results: {matched}/{total_audited} values matched")
         logger.info(f"Performance: {audit_duration:.2f}s, {len(pdf_values) / max(audit_duration, 1):.2f} values/sec")
-        
+
+    except Exception as e:
+        logger.error(f"Background audit failed for {audit_session_id}: {e}")
+        try:
+            audit_session = db.query(DirectAuditSession).filter(
+                DirectAuditSession.audit_session_id == audit_session_id
+            ).first()
+            if audit_session:
+                audit_session.status = "failed"
+                audit_session.processing_message = f"Audit failed: {str(e)}"
+                db.commit()
+        except Exception as db_error:
+            logger.error(f"Failed to update audit session status: {db_error}")
+    finally:
+        db.close()
+
+
+# Comprehensive Direct Audit
+@app.post("/api/validation/start-direct-audit/{session_id}")
+async def start_direct_audit(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Start direct comprehensive audit of ALL PDF vs ALL Excel values - Returns immediately"""
+    logger.info(f"Starting COMPREHENSIVE direct audit for session: {session_id}")
+
+    session = db.query(EnhancedUploadSession).filter(
+        EnhancedUploadSession.session_id == session_id,
+        EnhancedUploadSession.user_id == current_user.user_id
+    ).first()
+
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    # Get validated values
+    pdf_values = session.validated_pdf_values or []
+    excel_values = session.validated_excel_values or []
+
+    if len(pdf_values) == 0:
+        raise HTTPException(status_code=400, detail="No PDF values available for audit")
+
+    try:
+        # Create direct audit session
+        audit_session_id = str(uuid.uuid4())
+
+        # Add comprehensive audit metadata
+        audit_metadata = {
+            "audit_type": "comprehensive_direct_validation",
+            "ai_model": "gemini-2.5-pro-comprehensive",
+            "pdf_values_count": len(pdf_values),
+            "excel_values_count": excel_values,
+            "total_values_to_audit": len(pdf_values),
+            "total_excel_sources_available": excel_values,
+            "extraction_approach": "comprehensive_no_limits",
+            "coverage_percentage": 100.0,
+            "initiated_by": current_user.username,
+            "start_timestamp": datetime.now(timezone.utc).isoformat()
+        }
+
+        audit_session = DirectAuditSession(
+            audit_session_id=audit_session_id,
+            upload_session_id=session_id,
+            user_id=current_user.user_id,
+            validated_pdf_values=pdf_values,
+            validated_excel_values=excel_values,
+            status="pending",
+            comprehensive_audit_metadata=audit_metadata,
+            processing_message="Audit queued for processing..."
+        )
+
+        db.add(audit_session)
+        db.commit()
+
+        logger.info(f"Audit session created: {audit_session_id}")
+        logger.info(f"Queuing audit for {len(pdf_values)} PDF values against {excel_values} Excel values")
+
+        # Start background processing
+        asyncio.create_task(process_audit_in_background(
+            audit_session_id,
+            pdf_values,
+            excel_values,
+            audit_metadata
+        ))
+
+        # Return immediately with audit session ID
         return {
-            "status": "audit_completed",
+            "status": "audit_started",
             "session_id": session_id,
             "audit_session_id": audit_session_id,
-            "audit_results": enhanced_audit_results,
-            "performance_metrics": {
-                "audit_duration_seconds": audit_duration,
-                "values_audited_per_second": len(pdf_values) / max(audit_duration, 1),
-                "total_comparisons_made": len(pdf_values) * min(excel_values, 100)  # Gemini batch limit
-            },
-            "redirect_url": f"/audit/{audit_session_id}",
-            "message": f"COMPREHENSIVE direct audit completed: {matched}/{total_audited} values validated with {excel_values} Excel sources"
+            "message": "Audit processing started. Use /audit/status endpoint to check progress.",
         }
-        
+
     except Exception as e:
-        # Update audit session status if it exists
-        try:
-            if 'audit_session' in locals():
-                audit_session.status = "failed"
-                db.commit()
-        except:
-            pass
-        
         logger.error(f"Failed to start comprehensive direct audit: {e}")
-        raise HTTPException(status_code=500, detail=f"Comprehensive direct audit failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to start audit: {str(e)}")
+
+
+# Audit Status (for polling)
+@app.get("/api/audit/status/{audit_session_id}")
+async def get_audit_status(
+    audit_session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Get current status of audit processing (for polling)"""
+    audit_session = db.query(DirectAuditSession).filter(
+        DirectAuditSession.audit_session_id == audit_session_id,
+        DirectAuditSession.user_id == current_user.user_id
+    ).first()
+
+    if not audit_session:
+        raise HTTPException(status_code=404, detail="Audit session not found")
+
+    return {
+        "audit_session_id": audit_session.audit_session_id,
+        "status": audit_session.status,
+        "current_batch": audit_session.current_batch,
+        "total_batches": audit_session.total_batches,
+        "processing_message": audit_session.processing_message,
+        "audit_results": audit_session.audit_results if audit_session.status == "completed" else None,
+        "completion_date": audit_session.completion_date.isoformat() if audit_session.completion_date else None
+    }
 
 
 # Audit Results

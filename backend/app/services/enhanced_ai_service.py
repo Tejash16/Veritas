@@ -83,7 +83,7 @@ class EnhancedGeminiService:
             logger.error(f"Excel extraction failed: {e}")
             raise
 
-    async def run_direct_comprehensive_audit(self, pdf_json_data: dict, batch_size: int = 10):
+    async def run_direct_comprehensive_audit(self, pdf_json_data: dict, batch_size: int = 10, db_session=None, audit_session_id=None):
         """Process PDF values against FAISS vector database and send to LLM for final validation"""
         pdf_values = pdf_json_data
         faiss_index_path = 'faiss_db/faiss_index.index'
@@ -93,7 +93,7 @@ class EnhancedGeminiService:
         if not self.load_vector_database(faiss_index_path, context_json_path=self.context_json_path):
             return {"error": "Failed to load vector database"}
 
-        all_results = [] 
+        all_results = []
         total_batches = math.ceil(len(pdf_values) / batch_size)
 
         for batch_num in range(total_batches):
@@ -102,6 +102,22 @@ class EnhancedGeminiService:
             batch = pdf_values[start_idx:end_idx]
 
             logger.info(f"Processing batch {batch_num + 1}/{total_batches} ({len(batch)} values)")
+
+            # Update database progress if db_session and audit_session_id are provided
+            if db_session and audit_session_id:
+                try:
+                    from app.database import DirectAuditSession
+                    audit_session = db_session.query(DirectAuditSession).filter(
+                        DirectAuditSession.audit_session_id == audit_session_id
+                    ).first()
+                    if audit_session:
+                        audit_session.current_batch = batch_num + 1
+                        audit_session.processing_message = f"Processing batch {batch_num + 1} of {total_batches}"
+                        db_session.commit()
+                        logger.info(f"Updated progress: batch {batch_num + 1}/{total_batches}")
+                except Exception as e:
+                    logger.error(f"Failed to update progress in database: {e}")
+
             batch_results = await self._process_vector_audit_batch(batch, batch_num + 1, total_batches)
             all_results.extend(batch_results)
 
