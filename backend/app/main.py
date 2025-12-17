@@ -2,9 +2,7 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, JSON
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import List, Dict, Any
 from datetime import datetime, timedelta, timezone
@@ -21,6 +19,17 @@ import base64
 from app.services.enhanced_ai_service import enhanced_gemini_service
 from app.api.excel import router as excel_router
 
+# Database imports
+from app.database import (
+    Document,
+    EnhancedUploadSession,
+    User,
+    DirectAuditSession,
+    initialize_database,
+    create_default_users,
+    get_db
+)
+
 # Configuration using decouple
 from decouple import config
 
@@ -29,7 +38,6 @@ logger = structlog.get_logger()
 
 # Configuration from environment variables
 UPLOAD_DIR = config('UPLOAD_DIR', default='./uploads')
-DATABASE_URL = config('DATABASE_URL', default='sqlite:///./veritas.db')
 SECRET_KEY = config('SECRET_KEY', default='your-secret-key-change-in-production')
 ALGORITHM = config('ALGORITHM', default='HS256')
 ACCESS_TOKEN_EXPIRE_MINUTES = config('ACCESS_TOKEN_EXPIRE_MINUTES', default=1440, cast=int)
@@ -71,132 +79,11 @@ def verify_token(credentials: HTTPAuthorizationCredentials) -> dict:
     except (PyJWTError, InvalidSignatureError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-# Database setup
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
-
-# Database Models
-class Document(Base):
-    __tablename__ = "documents"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    file_id = Column(String, unique=True, index=True)
-    filename = Column(String, nullable=False)
-    file_path = Column(String, nullable=False)
-    content_type = Column(String, nullable=False)
-    file_size = Column(Integer, nullable=False)
-    document_type = Column(String, nullable=False)
-    session_id = Column(String, index=True)
-    user_id = Column(String, index=True)
-    upload_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    processing_status = Column(String, default="uploaded")
-    extracted_data = Column(JSON, nullable=True, default=None)
-    comprehensive_analysis = Column(JSON, nullable=True, default=None)  # For comprehensive extraction
-    extraction_metadata = Column(JSON, nullable=True, default=None)     # For extraction statistics
-    processed_date = Column(DateTime, nullable=True, default=None)
-
-class EnhancedUploadSession(Base):
-    __tablename__ = "enhanced_upload_sessions"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    session_id = Column(String, unique=True, index=True)
-    user_id = Column(String, index=True)
-    pdf_document_id = Column(String, nullable=True)
-    excel_document_ids = Column(JSON, nullable=True)
-    extraction_results = Column(JSON, nullable=True)
-    validation_data = Column(JSON, nullable=True)
-    validated_pdf_values = Column(JSON, nullable=True, default=None)
-    validated_excel_values = Column(JSON, nullable=True, default=None)
-    total_files = Column(Integer, default=0)
-    total_size = Column(Integer, default=0)
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    status = Column(String, default="active")
-    # New fields for comprehensive tracking
-    comprehensive_statistics = Column(JSON, nullable=True, default=None)
-    extraction_performance = Column(JSON, nullable=True, default=None)
-
-class User(Base):
-    __tablename__ = "users"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(String, unique=True, index=True)
-    username = Column(String, unique=True, index=True)
-    email = Column(String, unique=True, index=True)
-    hashed_password = Column(String, nullable=False)
-    role = Column(String, default="analyst")
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    last_login = Column(DateTime, nullable=True)
-
-class DirectAuditSession(Base):
-    __tablename__ = "direct_audit_sessions"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    audit_session_id = Column(String, unique=True, index=True)
-    upload_session_id = Column(String, index=True)
-    user_id = Column(String, index=True)
-    validated_pdf_values = Column(JSON, nullable=True)
-    validated_excel_values = Column(JSON, nullable=True)
-    audit_results = Column(JSON, nullable=True)
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    status = Column(String, default="pending")
-    completion_date = Column(DateTime, nullable=True)
-    # New field for comprehensive audit metadata
-    comprehensive_audit_metadata = Column(JSON, nullable=True, default=None)
-
 # Initialize database
-try:
-    Base.metadata.create_all(bind=engine)
-    logger.info("Enhanced database initialized successfully")
-except Exception as e:
-    logger.error(f"Database initialization failed: {e}")
+initialize_database()
 
 # Create default users
-def create_default_users():
-    db = SessionLocal()
-    try:
-        if db.query(User).count() == 0:
-            demo_user = User(
-                user_id=str(uuid.uuid4()),
-                username="demo",
-                email="demo@veritas.com",
-                hashed_password=hash_password("demo123"),
-                role="analyst"
-            )
-            admin_user = User(
-                user_id=str(uuid.uuid4()),
-                username="admin",
-                email="admin@veritas.com",
-                hashed_password=hash_password("admin123"),
-                role="admin"
-            )
-            auditor_user = User(
-                user_id=str(uuid.uuid4()),
-                username="auditor",
-                email="auditor@veritas.com",
-                hashed_password=hash_password("auditor123"),
-                role="analyst"
-            )
-
-            db.add(demo_user)
-            db.add(admin_user)
-            db.add(auditor_user)
-            db.commit()
-            logger.info("Default users created successfully")
-    except Exception as e:
-        logger.error(f"Error creating users: {e}")
-    finally:
-        db.close()
-
-create_default_users()
-
-# Database dependency
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+create_default_users(hash_password)
 
 # Auth dependency
 security = HTTPBearer()
