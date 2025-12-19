@@ -132,6 +132,11 @@ class EnhancedApiService {
     const response = await this.client.post(`/validation/start-direct-audit/${sessionId}`);
     return response;
   }
+
+  async getAuditStatus(auditSessionId) {
+    const response = await this.client.get(`/audit/status/${auditSessionId}`);
+    return response;
+  }
 }
 
 // Export both names for backward compatibility

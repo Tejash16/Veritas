@@ -21,6 +21,11 @@ const ComprehensiveValidation = () => {
   const [loading, setLoading] = useState(true);
   const [startingAudit, setStartingAudit] = useState(false);
 
+  // Polling state
+  const [auditSessionId, setAuditSessionId] = useState(null);
+  const [auditStatus, setAuditStatus] = useState(null);
+  const pollingIntervalRef = useRef(null);
+
   // UI state
   const [currentPage, setCurrentPage] = useState(0);
   const [zoom, setZoom] = useState(1.0);
@@ -74,6 +79,15 @@ const ComprehensiveValidation = () => {
       drawValueOverlays();
     }
   }, [validationData, currentPage, zoom, selectedValueId, hoveredValueId, showBoundingBoxes, validationMode]);
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+      }
+    };
+  }, []);
 
   // Memoized filtering and sorting for performance with large datasets
   const filteredPdfValues = useMemo(() => {
@@ -322,6 +336,47 @@ const ComprehensiveValidation = () => {
     setHoveredValueId(hoveredValue?.id || null);
   };
 
+  const pollAuditStatus = async (auditSessionId) => {
+    try {
+      const statusResponse = await apiService.getAuditStatus(auditSessionId);
+      setAuditStatus(statusResponse);
+
+      // Check if audit is completed
+      if (statusResponse.status === 'completed') {
+        // Clear polling interval
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+
+        // Navigate to results
+        navigate(`/audit/${auditSessionId}`, {
+          state: {
+            auditResults: statusResponse.audit_results,
+            auditSessionId: auditSessionId,
+            sessionId: sessionId,
+            approach: 'comprehensive_direct_validation'
+          }
+        });
+
+        setStartingAudit(false);
+        toast.success('Audit completed successfully!');
+      } else if (statusResponse.status === 'failed') {
+        // Clear polling interval
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+
+        setStartingAudit(false);
+        toast.error('Audit processing failed');
+      }
+    } catch (error) {
+      console.error('Polling error:', error);
+      // Don't show toast for polling errors, just log them
+    }
+  };
+
   const startDirectAudit = async () => {
     if (pdfValues.length === 0) {
       toast.error('Need both PDF and Excel values to start audit');
@@ -331,25 +386,25 @@ const ComprehensiveValidation = () => {
     setStartingAudit(true);
 
     try {
-      // console.log('[Comprehensive Audit] Starting direct comprehensive audit...');
-      // console.log(`[Comprehensive Audit] Auditing ${pdfValues.length} PDF values against ${getExcelValuesCount()} Excel values`);
-
+      // Start the audit
       const auditResponse = await apiService.startDirectAudit(sessionId);
 
-      // Navigate to results
-      navigate(`/audit/${auditResponse.audit_session_id}`, {
-        state: {
-          auditResults: auditResponse.audit_results,
-          auditSessionId: auditResponse.audit_session_id,
-          sessionId: sessionId,
-          approach: 'comprehensive_direct_validation'
-        }
-      });
+      const newAuditSessionId = auditResponse.audit_session_id;
+      setAuditSessionId(newAuditSessionId);
+
+      toast.success('Audit started! Processing in progress...');
+
+      // Start polling every 8 seconds
+      pollingIntervalRef.current = setInterval(() => {
+        pollAuditStatus(newAuditSessionId);
+      }, 20000);
+
+      // Poll immediately once
+      pollAuditStatus(newAuditSessionId);
 
     } catch (error) {
-      // console.error('[Comprehensive Audit] Direct audit failed:', error);
-      toast.error('Comprehensive audit failed: ' + error.message);
-    } finally {
+      console.error('[Comprehensive Audit] Direct audit failed:', error);
+      toast.error('Failed to start audit: ' + error.message);
       setStartingAudit(false);
     }
   };
@@ -412,14 +467,36 @@ const ComprehensiveValidation = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="w-full px-4 sm:px-6 lg:px-8 pt-8 pb-2 ">
-        {/* Full-screen loading overlay */}
+        {/* Full-screen loading overlay with progress */}
         {startingAudit && (
           <div className="fixed inset-0 bg-gray-50/98 backdrop-blur-sm flex items-center justify-center z-50 p-4">
             <div className="bg-white border border-gray-200 rounded-lg p-12 shadow-lg flex flex-col items-center space-y-6 max-w-md w-full">
               <LoadingSpinner size="xl" />
               <div className="text-center space-y-3">
                 <p className="text-lg font-semibold text-gray-900">Running Validation Audit</p>
-                <p className="text-sm text-gray-600 leading-relaxed">Analyzing documents and validating data points. This may take a moment...</p>
+
+                {auditStatus && auditStatus.total_batches > 0 ? (
+                  <>
+                    <div className="w-full bg-gray-200 rounded-full h-2.5 my-4">
+                      <div
+                        className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
+                        style={{ width: `${(auditStatus.current_batch / auditStatus.total_batches) * 100}%` }}
+                      ></div>
+                    </div>
+                    <p className="text-sm font-medium text-gray-700">
+                      Batch {auditStatus.current_batch} of {auditStatus.total_batches}
+                    </p>
+                    {auditStatus.processing_message && (
+                      <p className="text-sm text-gray-600 leading-relaxed">
+                        {auditStatus.processing_message}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    Initializing audit process. This may take a moment...
+                  </p>
+                )}
               </div>
             </div>
           </div>
