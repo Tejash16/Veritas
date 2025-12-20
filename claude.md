@@ -41,36 +41,21 @@ veritas-dev/
 │   ├── app/
 │   │   ├── api/              # API route handlers
 │   │   │   ├── __init__.py
-│   │   │   ├── auth.py       # Authentication endpoints
-│   │   │   ├── upload.py     # File upload endpoints
-│   │   │   ├── audit.py      # Audit endpoints
-│   │   │   └── excel.py      # Excel viewer endpoints
+│   │   │   └── excel.py      # Excel viewer endpoints (tile-based data fetching)
 │   │   ├── services/         # Business logic layer
 │   │   │   ├── __init__.py
-│   │   │   ├── ai_service.py          # AI document extraction service
-│   │   │   ├── enhanced_ai_service.py # Enhanced AI service with advanced features
-│   │   │   ├── pdf_service.py         # PDF processing service
-│   │   │   ├── excel_service.py       # Excel processing service
-│   │   │   ├── audit_service.py       # Main audit orchestration service
+│   │   │   ├── enhanced_ai_service.py # Main AI orchestration service (Gemini integration)
 │   │   │   └── audit/                 # Specialized audit modules
-│   │   │       ├── excel_analysis.py  # Excel data analysis and extraction
-│   │   │       ├── fuzzy_matching.py  # Fuzzy matching algorithms
-│   │   │       └── pdf_analysis.py    # PDF data analysis and extraction
-│   │   ├── models/           # Database models (SQLAlchemy)
-│   │   │   ├── __init__.py
-│   │   │   └── document.py   # Document model for tracking uploads and audits
-│   │   ├── utils/            # Utility functions
-│   │   │   ├── __init__.py
-│   │   │   ├── security.py   # Security utilities (JWT, password hashing)
-│   │   │   └── metrics.py    # Performance and audit metrics
-│   │   ├── database/         # Database configuration
-│   │   │   ├── __init__.py   # Database initialization and session management
-│   │   │   └── database.py   # Database connection setup
-│   │   ├── config.py         # Application configuration (environment variables)
-│   │   ├── database.py       # Database utilities and helpers
-│   │   └── main.py           # FastAPI application entry point
+│   │   │       ├── __init__.py
+│   │   │       ├── excel_analysis.py  # Excel extraction with FAISS vector DB
+│   │   │       ├── fuzzy_matching.py  # Fuzzy string matching algorithms
+│   │   │       └── pdf_analysis.py    # PDF extraction with Gemini AI
+│   │   ├── database.py       # Database models (SQLAlchemy) and session management
+│   │   │                     # Contains: Document, EnhancedUploadSession, User, DirectAuditSession
+│   │   └── main.py           # FastAPI application entry point (823 lines)
+│   │                         # Contains: all API routes, authentication, JWT security
 │   ├── uploads/              # Uploaded files storage (gitignored)
-│   ├── faiss_db/             # FAISS vector database storage
+│   ├── faiss_db/             # FAISS vector database storage (semantic search)
 │   ├── veritas.db            # SQLite database file (dev environment)
 │   ├── requirements.txt      # Python dependencies
 │   └── .env                  # Environment variables (gitignored)
@@ -125,23 +110,26 @@ veritas-dev/
 
 ### Backend Architecture
 
-The backend follows a layered architecture pattern:
+The backend follows a consolidated architecture pattern with centralized routing:
 
-1. **API Layer** (`app/api/`): FastAPI route handlers that receive HTTP requests and return responses. Keep these thin - they should primarily handle request validation and delegate to services.
+1. **API Layer** (`app/main.py`): All API routes are consolidated in the main.py file (823 lines) for easier maintenance and overview. Routes are organized by domain (auth, upload, processing, validation, audit). The `app/api/excel.py` router is mounted for Excel viewer endpoints.
 
-2. **Service Layer** (`app/services/`): Contains all business logic. Services are organized by domain:
-   - **Core Services**: `ai_service.py`, `enhanced_ai_service.py`, `pdf_service.py`, `excel_service.py`
-   - **Audit Services**: Specialized audit logic is modularized in the `audit/` subdirectory:
-     - `excel_analysis.py`: Excel-specific data extraction and analysis
-     - `pdf_analysis.py`: PDF-specific data extraction and analysis
-     - `fuzzy_matching.py`: Fuzzy string matching algorithms for validation
-   - **Orchestration**: `audit_service.py` coordinates between the specialized audit modules
+2. **Service Layer** (`app/services/`): Contains all business logic organized by domain:
+   - **AI Orchestration**: `enhanced_ai_service.py` - Main AI service coordinating Gemini 2.5 Pro operations
+   - **Specialized Audit Services** (`audit/` subdirectory):
+     - `excel_analysis.py` (688 lines): Comprehensive Excel extraction with FAISS vector database integration for semantic search
+     - `pdf_analysis.py` (351 lines): PDF data extraction using Gemini 2.5 Pro with coordinate-based value positioning
+     - `fuzzy_matching.py` (379 lines): Advanced fuzzy string matching algorithms for validation
 
-3. **Data Layer** (`app/models/`, `app/database/`): SQLAlchemy models and database configuration. Currently uses a simple document-based model to track uploads and audit sessions.
+3. **Data Layer** (`app/database.py`): Unified file containing SQLAlchemy models and database session management. Includes four core models:
+   - `Document`: File metadata and processing status
+   - `EnhancedUploadSession`: Multi-file upload session tracking with extraction results
+   - `User`: Authentication and user management
+   - `DirectAuditSession`: Audit operation tracking with comprehensive results
 
-4. **Utilities** (`app/utils/`): Cross-cutting concerns like security (JWT, hashing) and metrics tracking.
+4. **Security & Authentication**: JWT implementation embedded in `main.py` with token verification, password hashing (bcrypt), and HTTPBearer authentication. Default users: demo/demo123, admin/admin123, auditor/auditor123.
 
-5. **Vector Database** (`faiss_db/`): FAISS vector database for semantic search and document similarity matching.
+5. **Vector Database** (`faiss_db/`): FAISS vector database integration in `excel_analysis.py` for semantic search, similarity matching, and intelligent Excel data retrieval. Supports large-scale document analysis with embeddings.
 
 ### Frontend Architecture
 
@@ -162,13 +150,149 @@ The frontend is a single-page application (SPA) built with React and follows a c
 
 ### Key Architectural Decisions
 
-1. **Modular Audit System**: The audit logic is split into specialized modules (`services/audit/`) to maintain separation of concerns and make it easier to enhance individual components.
+1. **Consolidated Routing**: All API routes are centralized in `main.py` instead of separate route files. This provides a single source of truth for all endpoints and simplifies middleware management.
 
-2. **Single Document Model**: Simplified database schema with a single `document.py` model that tracks all upload and audit metadata. Authentication may be handled separately or in-memory for development.
+2. **Modular Audit System**: The audit logic is split into specialized modules (`services/audit/`) to maintain separation of concerns. Each module handles a specific domain: Excel analysis, PDF analysis, and fuzzy matching.
 
-3. **Vector Search Integration**: FAISS database integration enables semantic search and similarity matching for improved validation accuracy.
+3. **Comprehensive Database Schema**: Four SQLAlchemy models track the complete audit lifecycle:
+   - `Document` for file metadata
+   - `EnhancedUploadSession` for multi-file upload sessions
+   - `User` for authentication
+   - `DirectAuditSession` for audit operations
 
-4. **Stateless API**: FastAPI backend is stateless, relying on JWT tokens for authentication and database for persistence.
+4. **Deep FAISS Integration**: Vector database is deeply integrated into the Excel analysis service for semantic search, not just a supplementary feature. Enables intelligent matching across large datasets.
+
+5. **Tile-Based Excel Viewing**: Frontend uses a tile/page-based system to fetch Excel data on demand, preventing memory issues with large spreadsheets. Custom `useExcelTiles` hook manages caching.
+
+6. **Stateless API**: FastAPI backend is stateless, relying on JWT tokens (24-hour expiration) for authentication and database for all persistence.
+
+## API Endpoints Reference
+
+### Complete API Endpoint List
+
+All endpoints are defined in `backend/app/main.py` unless otherwise noted.
+
+#### Authentication & Health
+
+| Method | Endpoint | Description | Auth Required | Location |
+|--------|----------|-------------|---------------|----------|
+| POST | `/api/auth/login` | User login with credentials | No | main.py:168-208 |
+| GET | `/api/auth/validate` | Validate JWT token | Yes | main.py:168-208 |
+| GET | `/` | Root endpoint with system info | No | main.py:130-163 |
+| GET | `/health` | Health check | No | main.py:130-163 |
+
+#### Document Upload & Processing
+
+| Method | Endpoint | Description | Auth Required | Location |
+|--------|----------|-------------|---------------|----------|
+| POST | `/api/upload/documents` | Upload 1 PDF + 1+ Excel files | Yes | main.py:210-312 |
+| POST | `/api/process/comprehensive/{session_id}` | Extract data from uploaded documents | Yes | main.py:315-488 |
+
+**Upload Requirements:**
+- Accepts: `multipart/form-data`
+- Required files: 1 PDF file, at least 1 Excel file (.xlsx, .xls)
+- Returns: `session_id`, document metadata, file IDs
+
+**Processing Output:**
+- PDF: All extracted values with coordinates (no limits)
+- Excel: All cell values with FAISS vector embeddings
+- Returns: Extraction statistics, performance metrics
+
+#### Validation & Audit
+
+| Method | Endpoint | Description | Auth Required | Location |
+|--------|----------|-------------|---------------|----------|
+| GET | `/api/validation/data/{session_id}` | Get validation UI data | Yes | main.py:491-760 |
+| POST | `/api/validation/start-direct-audit/{session_id}` | Start comprehensive audit | Yes | main.py:491-760 |
+| GET | `/api/audit/results/{audit_session_id}` | Get audit results | Yes | main.py:763-818 |
+
+**Validation Data Response:**
+- PDF values with coordinates
+- Excel values from all sheets
+- Document preview images (base64-encoded)
+- Session metadata
+
+**Audit Results:**
+- Matched values
+- Mismatched values with explanations
+- Formatting errors
+- Unverifiable values
+- Comprehensive statistics
+
+#### Excel Viewer (Router: app/api/excel.py)
+
+| Method | Endpoint | Description | Auth Required | Location |
+|--------|----------|-------------|---------------|----------|
+| GET | `/api/excel/meta` | Get Excel file metadata (sheets, dimensions) | No | api/excel.py |
+| GET | `/api/excel/page` | Get Excel data tile/page | No | api/excel.py |
+
+**Excel Page Parameters:**
+- `file_id`: File UUID
+- `sheet`: Sheet name
+- `r0, r1`: Row range (1-based, inclusive)
+- `c0, c1`: Column range (1-based, inclusive)
+
+**Example:** `/api/excel/page?file_id=abc123&sheet=Sheet1&r0=1&r1=100&c0=1&c1=20`
+
+### Database Schema
+
+#### Document Model
+```python
+- file_id: UUID (Primary Key)
+- filename: String
+- file_path: String
+- content_type: String
+- file_size: Integer
+- document_type: Enum (pdf, excel)
+- session_id: String (Foreign Key to EnhancedUploadSession)
+- user_id: UUID (Foreign Key to User)
+- processing_status: String (uploaded, processing, completed, failed)
+- upload_date: DateTime (UTC)
+- processed_date: DateTime (UTC)
+- extracted_data: JSON (raw extraction results)
+- comprehensive_analysis: JSON (detailed analysis metadata)
+```
+
+#### EnhancedUploadSession Model
+```python
+- session_id: String (Primary Key)
+- user_id: UUID (Foreign Key to User)
+- pdf_document_id: UUID (Foreign Key to Document)
+- excel_document_ids: JSON Array of UUIDs
+- extraction_results: JSON (PDF and Excel extraction data)
+- validation_data: JSON (prepared for UI display)
+- validated_pdf_values: JSON (user-confirmed PDF values)
+- validated_excel_values: JSON (user-confirmed Excel values)
+- comprehensive_statistics: JSON (extraction stats)
+- extraction_performance: JSON (performance metrics)
+- created_date: DateTime (UTC)
+- updated_date: DateTime (UTC)
+```
+
+#### User Model
+```python
+- user_id: UUID (Primary Key)
+- username: String (Unique, Indexed)
+- email: String (Unique, Indexed)
+- hashed_password: String (bcrypt)
+- role: String (admin, auditor, viewer)
+- created_date: DateTime (UTC)
+- last_login: DateTime (UTC)
+```
+
+#### DirectAuditSession Model
+```python
+- audit_session_id: String (Primary Key)
+- upload_session_id: String (Foreign Key to EnhancedUploadSession)
+- user_id: UUID (Foreign Key to User)
+- validated_pdf_values: JSON (PDF values for audit)
+- validated_excel_values: JSON (Excel values for audit)
+- audit_results: JSON (complete audit results)
+- status: String (pending, processing, completed, failed)
+- created_date: DateTime (UTC)
+- completed_date: DateTime (UTC)
+- comprehensive_audit_metadata: JSON (audit performance and stats)
+```
 
 ## Coding Guidelines
 
@@ -667,12 +791,33 @@ The frontend is a single-page application (SPA) built with React and follows a c
 5. Backend validates token on protected routes
 
 ### Document Processing Flow
-1. User uploads PDF and Excel files
-2. Backend stores files and creates upload session
-3. AI service extracts data from documents
-4. System performs validation and matching
-5. User reviews validation results
-6. System generates audit report
+1. **Upload** (`POST /api/upload/documents`): User uploads 1 PDF + 1+ Excel files. Backend stores files in `./uploads/` directory with UUID filenames and creates `EnhancedUploadSession` and `Document` records.
+
+2. **Comprehensive Processing** (`POST /api/process/comprehensive/{session_id}`):
+   - PDF Analysis: `PdfAnalysisService` sends entire PDF to Gemini 2.5 Pro for comprehensive extraction with coordinates
+   - Excel Analysis: `ExcelAuditSystem` extracts all cell values and builds FAISS vector database with embeddings
+   - No artificial limits on extraction - processes all pages and sheets
+   - Returns extraction statistics and performance metrics
+
+3. **Validation UI** (`GET /api/validation/data/{session_id}`):
+   - Backend generates PDF preview images (base64-encoded, first 3 pages)
+   - Prepares PDF and Excel values for display
+   - Frontend displays `InteractiveValidation` component for user review
+   - User can filter, search, and confirm values
+
+4. **Direct Audit** (`POST /api/validation/start-direct-audit/{session_id}`):
+   - User-confirmed values sent to backend
+   - `EnhancedGeminiService` processes PDF values in batches
+   - Each PDF value searched against FAISS index for Excel matches
+   - Gemini 2.5 Pro performs final validation with context
+   - Results categorized: matched, mismatched, formatting_error, unverifiable
+   - Creates `DirectAuditSession` record
+
+5. **Results** (`GET /api/audit/results/{audit_session_id}`):
+   - Frontend displays `AuditDashboard` with comprehensive results
+   - Chart.js visualizations show statistics
+   - `DiscrepancyList` component shows detailed validation results
+   - User can filter by status and review each discrepancy
 
 ### Error Handling Pattern
 1. Try-catch in async functions

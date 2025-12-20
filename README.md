@@ -68,6 +68,74 @@ Veritas AI Auditor is an enterprise-grade AI-powered document validation system 
 
 ---
 
+## 🏗️ System Architecture
+
+### Processing Pipeline
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                         USER UPLOADS FILES                          │
+│                    (1 PDF + 1+ Excel files)                         │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                   COMPREHENSIVE EXTRACTION                          │
+├─────────────────────────────────────────────────────────────────────┤
+│  PDF Analysis (Gemini 2.5 Pro)  │  Excel Analysis (FAISS)          │
+│  - Extract all text values      │  - Extract all cell values        │
+│  - Capture coordinates          │  - Build vector embeddings        │
+│  - Multi-page support           │  - Create semantic index          │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                    INTERACTIVE VALIDATION UI                        │
+│  - User reviews extracted values                                    │
+│  - Filter, search, and confirm values                              │
+│  - PDF preview with highlighting                                    │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                       DIRECT AUDIT ENGINE                           │
+├─────────────────────────────────────────────────────────────────────┤
+│  1. FAISS Vector Search     │  2. Gemini 2.5 Pro Validation       │
+│     - Semantic matching     │     - Context-aware validation       │
+│     - Find similar values   │     - Explain discrepancies         │
+│     - Top candidates        │     - Categorize results            │
+└────────────────────────────┬────────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                        AUDIT RESULTS                                │
+│  ✓ Matched      ✗ Mismatched      ⚠ Formatting Errors             │
+│  ? Unverifiable                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Key Technologies
+
+- **Google Gemini 2.5 Pro**: Multi-modal AI for document understanding and validation
+- **FAISS (Facebook AI Similarity Search)**: Vector database for semantic search at scale
+- **FastAPI**: High-performance async Python web framework
+- **React + Tailwind**: Modern, responsive UI with utility-first CSS
+- **SQLAlchemy**: Robust ORM for database operations
+- **PyMuPDF (fitz)**: Fast, accurate PDF text extraction with coordinates
+
+### Database Schema
+
+The system uses **four core SQLAlchemy models**:
+
+1. **Document**: Stores uploaded file metadata (PDF/Excel)
+2. **EnhancedUploadSession**: Tracks multi-file upload sessions with extraction results
+3. **User**: Manages authentication and authorization
+4. **DirectAuditSession**: Records audit operations and comprehensive results
+
+All structured data (extraction results, audit findings) stored as **JSON columns** for flexibility.
+
+---
+
 ## 🛠️ Technology Stack
 
 ### Backend
@@ -217,29 +285,45 @@ npm run dev
 ### Basic Workflow
 
 1. **Login/Authentication**
-   - Navigate to the login page
-   - Enter your credentials (or register for a new account)
+   - Navigate to http://localhost:5173
+   - Login with default credentials:
+     - Username: `demo` / Password: `demo123`
+     - Or: `admin` / `admin123`
+     - Or: `auditor` / `auditor123`
+   - JWT token stored in localStorage for subsequent requests
 
 2. **Upload Documents**
-   - Upload a PDF presentation
-   - Upload the corresponding Excel source file
+   - Navigate to the Upload page
+   - Upload **one PDF presentation** (your presentation to validate)
+   - Upload **one or more Excel files** (source data for validation)
    - Drag & drop or click to select files
+   - Click "Upload & Process" to start
 
-3. **Review Mappings**
-   - Review AI-suggested data mappings
-   - Confirm or adjust mappings as needed
-   - Add manual mappings if required
+3. **Comprehensive Processing**
+   - System extracts all values from PDF using Gemini 2.5 Pro
+   - System extracts all cells from Excel files
+   - FAISS vector database built for semantic search
+   - Processing takes 1-3 minutes depending on file sizes
 
-4. **Run Validation**
-   - Start the validation process
-   - Monitor progress in real-time
-   - View validation results
+4. **Interactive Validation Review**
+   - Review all extracted PDF values
+   - Filter by status, page, or search keywords
+   - PDF preview with coordinate-based highlighting
+   - Excel viewer shows source data
+   - Confirm values to include in audit
 
-5. **Analyze Results**
-   - Review discrepancy dashboard
-   - Examine detailed validation reports
-   - Download annotated Excel files
-   - Generate executive summaries
+5. **Run Direct Audit**
+   - Click "Start Audit" with confirmed values
+   - System matches PDF values against Excel data using FAISS
+   - Gemini 2.5 Pro performs final validation
+   - Results categorized: Matched, Mismatched, Formatting Errors, Unverifiable
+
+6. **Analyze Results**
+   - View comprehensive audit dashboard
+   - Pie charts show validation statistics
+   - Review detailed discrepancy list
+   - Filter by validation status
+   - Export results for reporting
 
 ---
 
@@ -250,31 +334,21 @@ veritas-dev/
 ├── backend/                    # Backend FastAPI application
 │   ├── app/
 │   │   ├── api/               # API route handlers
-│   │   │   ├── auth.py        # Authentication endpoints
-│   │   │   ├── upload.py      # File upload endpoints
-│   │   │   ├── audit.py       # Audit endpoints
-│   │   │   └── excel.py       # Excel viewer endpoints
+│   │   │   ├── __init__.py
+│   │   │   └── excel.py       # Excel viewer endpoints (tile-based fetching)
 │   │   ├── services/          # Business logic layer
-│   │   │   ├── ai_service.py           # AI document extraction
-│   │   │   ├── enhanced_ai_service.py  # Enhanced AI features
-│   │   │   ├── pdf_service.py          # PDF processing
-│   │   │   ├── excel_service.py        # Excel processing
-│   │   │   ├── audit_service.py        # Audit orchestration
+│   │   │   ├── __init__.py
+│   │   │   ├── enhanced_ai_service.py  # Main AI orchestration (Gemini 2.5 Pro)
 │   │   │   └── audit/                  # Specialized audit modules
-│   │   │       ├── excel_analysis.py   # Excel analysis
-│   │   │       ├── fuzzy_matching.py   # Fuzzy matching
-│   │   │       └── pdf_analysis.py     # PDF analysis
-│   │   ├── models/            # Database models (SQLAlchemy)
-│   │   │   └── document.py    # Document model
-│   │   ├── utils/             # Utility functions
-│   │   │   ├── security.py    # Security utilities (JWT, hashing)
-│   │   │   └── metrics.py     # Performance metrics
-│   │   ├── database/          # Database configuration
-│   │   │   └── database.py    # DB connection setup
-│   │   ├── config.py          # Application configuration
-│   │   └── main.py            # FastAPI application entry point
+│   │   │       ├── __init__.py
+│   │   │       ├── excel_analysis.py   # Excel extraction + FAISS vector DB
+│   │   │       ├── fuzzy_matching.py   # Fuzzy matching algorithms
+│   │   │       └── pdf_analysis.py     # PDF extraction with Gemini AI
+│   │   ├── database.py        # SQLAlchemy models + session management
+│   │   │                      # Contains: Document, EnhancedUploadSession, User, DirectAuditSession
+│   │   └── main.py            # FastAPI entry point (all API routes defined here)
 │   ├── uploads/               # Uploaded files storage (gitignored)
-│   ├── faiss_db/              # FAISS vector database
+│   ├── faiss_db/              # FAISS vector database for semantic search
 │   ├── requirements.txt       # Python dependencies
 │   └── .env                   # Environment variables (gitignored)
 │
@@ -335,14 +409,34 @@ When running the development server, comprehensive API documentation is automati
 
 ### Key API Endpoints
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/auth/login` | POST | User authentication |
-| `/api/auth/register` | POST | User registration |
-| `/api/upload/documents` | POST | Upload PDF and Excel files |
-| `/api/audit/validate` | POST | Run validation audit |
-| `/api/audit/results/{id}` | GET | Get audit results |
-| `/api/excel/preview` | POST | Preview Excel data |
+#### Authentication & Health
+| Endpoint | Method | Description | Auth Required |
+|----------|--------|-------------|---------------|
+| `/api/auth/login` | POST | User authentication (returns JWT token) | No |
+| `/api/auth/validate` | GET | Validate JWT token | Yes |
+| `/` | GET | Root endpoint with system information | No |
+| `/health` | GET | Health check endpoint | No |
+
+#### Document Upload & Processing
+| Endpoint | Method | Description | Auth Required |
+|----------|--------|-------------|---------------|
+| `/api/upload/documents` | POST | Upload 1 PDF + 1+ Excel files | Yes |
+| `/api/process/comprehensive/{session_id}` | POST | Extract data from uploaded documents | Yes |
+
+#### Validation & Audit
+| Endpoint | Method | Description | Auth Required |
+|----------|--------|-------------|---------------|
+| `/api/validation/data/{session_id}` | GET | Get validation UI data (PDF/Excel values, previews) | Yes |
+| `/api/validation/start-direct-audit/{session_id}` | POST | Start comprehensive audit process | Yes |
+| `/api/audit/results/{audit_session_id}` | GET | Get complete audit results | Yes |
+
+#### Excel Viewer
+| Endpoint | Method | Description | Auth Required |
+|----------|--------|-------------|---------------|
+| `/api/excel/meta` | GET | Get Excel file metadata (sheets, dimensions) | No |
+| `/api/excel/page` | GET | Get Excel data tile/page (supports large files) | No |
+
+**Note:** All endpoints returning JSON. See complete API documentation at http://localhost:8008/docs when running the server.
 
 ---
 
@@ -388,15 +482,35 @@ const API_BASE_URL = 'http://localhost:8008';
 
 ## 🔒 Security Features
 
-- **JWT Authentication**: Secure token-based authentication
-- **Password Hashing**: Bcrypt password hashing with salt
-- **File Validation**: File type and size validation on upload
+- **JWT Authentication**: Secure token-based authentication with HS256 algorithm
+  - 24-hour token expiration
+  - Tokens verified on all protected endpoints
+  - HTTPBearer authentication scheme
+- **Password Hashing**: Bcrypt password hashing with salt rounds
+- **File Validation**:
+  - File type validation (PDF, .xlsx, .xls only)
+  - File size limits enforced
+  - Secure filename generation using UUIDs
 - **SQL Injection Prevention**: Parameterized queries via SQLAlchemy ORM
 - **CORS Configuration**: Controlled cross-origin resource sharing
-- **Input Sanitization**: All user inputs are validated and sanitized
-- **Secure File Storage**: Files stored outside web root with unique names
-- **Rate Limiting**: API rate limiting to prevent abuse
-- **Security Headers**: CORS, CSP, and other security headers configured
+- **Input Sanitization**: All user inputs validated with Pydantic models
+- **Secure File Storage**:
+  - Files stored in `./uploads/` directory outside web root
+  - Unique UUID-based filenames prevent conflicts
+  - Files not directly accessible via web
+- **Security Headers**: CORS and security headers properly configured
+
+### Default User Accounts
+
+The system comes with three pre-configured user accounts for testing:
+
+| Username | Password | Role | Use Case |
+|----------|----------|------|----------|
+| `demo` | `demo123` | viewer | Basic demonstration and testing |
+| `admin` | `admin123` | admin | Full administrative access |
+| `auditor` | `auditor123` | auditor | Audit operations and validation |
+
+**⚠️ IMPORTANT**: Change these default credentials before deploying to production!
 
 ---
 
