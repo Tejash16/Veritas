@@ -150,10 +150,17 @@ class ExcelAuditSystem:
         
         return (sheet_name, context_dicts, len(tables))
 
-    def analyse_excel_comprehensive(self, excel_file_path: str) -> AnalysisResult:
+    def analyse_excel_comprehensive(
+        self,
+        excel_file_path: str,
+        progress_callback=None
+    ) -> AnalysisResult:
         """
         Main entry point for comprehensive Excel analysis
         OPTIMIZED: Load workbook once, extract data, then parallelize
+        Args:
+            excel_file_path: Path to Excel file
+            progress_callback: Optional callback(phase, current, total, message) for progress updates
         """
         logger.info(f"Starting comprehensive analysis of: {excel_file_path}")
 
@@ -164,15 +171,26 @@ class ExcelAuditSystem:
 
             # 🔹 OPTIMIZATION 1: Load workbook ONCE in main process
             logger.info("Loading workbook and extracting sheet data...")
+            if progress_callback:
+                progress_callback("loading", 0, 0, "Loading Excel workbook...")
+
             workbook = load_workbook(excel_file_path, data_only=True)
             sheetnames = workbook.sheetnames
-            
+            total_sheets = len(sheetnames)
+
             # Extract all sheet data into serializable format
             sheets_data = []
-            for sheet_name in sheetnames:
+            for idx, sheet_name in enumerate(sheetnames):
                 sheet_data = self._extract_sheet_data(excel_file_path, sheet_name)
                 sheets_data.append(sheet_data)
-            
+                if progress_callback:
+                    progress_callback(
+                        "extracting_sheets",
+                        idx + 1,
+                        total_sheets,
+                        f"Extracting sheet {idx + 1}/{total_sheets}: {sheet_name}"
+                    )
+
             del workbook  # Free memory
             logger.info(f"Extracted data from {len(sheets_data)} sheets")
 
@@ -186,33 +204,64 @@ class ExcelAuditSystem:
             }
 
             # 🔹 Parallel processing across sheets with extracted data
+            if progress_callback:
+                progress_callback("processing_sheets", 0, total_sheets, "Processing Excel sheets...")
+
             with ProcessPoolExecutor() as executor:
                 futures = {
                     executor.submit(
-                        ExcelAuditSystem.process_sheet, 
-                        sheet_data, 
+                        ExcelAuditSystem.process_sheet,
+                        sheet_data,
                         self.data_patterns
-                    ): sheet_data['sheet_name'] 
+                    ): sheet_data['sheet_name']
                     for sheet_data in sheets_data
                 }
 
                 for f in as_completed(futures):
                     sheet_name, context_dicts, tables_count = f.result()
-                    
+
                     # Convert dicts back to CellContext objects
                     contexts = [CellContext(**c) for c in context_dicts]
-                    
+
                     self.context_database.extend(contexts)
                     analysis_results['contexts_extracted'] += len(contexts)
                     analysis_results['tables_detected'] += tables_count
                     analysis_results['sheets_processed'] += 1
                     logger.info(f"Finished sheet: {sheet_name} | Contexts: {len(contexts)}")
 
+                    # Update progress
+                    if progress_callback:
+                        progress_callback(
+                            "processing_sheets",
+                            analysis_results['sheets_processed'],
+                            total_sheets,
+                            f"Processed {analysis_results['sheets_processed']}/{total_sheets} sheets ({analysis_results['contexts_extracted']} cells extracted)"
+                        )
+
             # 🔹 OPTIMIZATION 2: Batched embedding creation
             if self.context_database:
+                total_contexts = len(self.context_database)
+                if progress_callback:
+                    progress_callback("creating_embeddings", 0, total_contexts, "Creating embeddings...")
+
                 self._create_embeddings_batched(batch_size=100)
                 analysis_results['embeddings_created'] = len(self.embeddings)
+
+                if progress_callback:
+                    progress_callback(
+                        "creating_embeddings",
+                        len(self.embeddings),
+                        total_contexts,
+                        f"Created {len(self.embeddings)} embeddings"
+                    )
+
+                if progress_callback:
+                    progress_callback("building_index", 0, 0, "Building FAISS index...")
+
                 faiss_index = self._build_faiss_index()
+
+                if progress_callback:
+                    progress_callback("building_index", 1, 1, "FAISS index built successfully")
             else:
                 faiss_index = None
 
