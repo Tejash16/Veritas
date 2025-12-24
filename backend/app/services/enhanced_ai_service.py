@@ -107,14 +107,21 @@ class EnhancedGeminiService:
             if db_session and audit_session_id:
                 try:
                     from app.database import DirectAuditSession
-                    audit_session = db_session.query(DirectAuditSession).filter(
-                        DirectAuditSession.audit_session_id == audit_session_id
-                    ).first()
-                    if audit_session:
-                        audit_session.current_batch = batch_num + 1
-                        audit_session.processing_message = f"Processing batch {batch_num + 1} of {total_batches}"
-                        db_session.commit()
-                        logger.info(f"Updated progress: batch {batch_num + 1}/{total_batches}")
+                    
+                    def update_progress():
+                        """Helper function to update progress in thread"""
+                        audit_session = db_session.query(DirectAuditSession).filter(
+                            DirectAuditSession.audit_session_id == audit_session_id
+                        ).first()
+                        if audit_session:
+                            audit_session.current_batch = batch_num + 1
+                            audit_session.processing_message = f"Processing batch {batch_num + 1} of {total_batches}"
+                            db_session.commit()
+                        return True
+                    
+                    # Run database operations in thread pool to avoid blocking
+                    await asyncio.to_thread(update_progress)
+                    logger.info(f"Updated progress: batch {batch_num + 1}/{total_batches}")
                 except Exception as e:
                     logger.error(f"Failed to update progress in database: {e}")
 
@@ -268,7 +275,8 @@ class EnhancedGeminiService:
 """
 
         try:
-            response = self.model.generate_content(prompt)
+            # Run the blocking Gemini API call in a thread pool to avoid blocking the event loop
+            response = await asyncio.to_thread(self.model.generate_content, prompt)
 
             result = await self._parse_gemini_json_response_robust(response.text, f"vector_audit_batch_{batch_num}")
             
@@ -328,7 +336,9 @@ class EnhancedGeminiService:
         # Preprocess the query text to match the document preprocessing
         processed_text = text.lower().strip()
         
-        result = genai.embed_content(
+        # Run the blocking embedding API call in a thread pool
+        result = await asyncio.to_thread(
+            genai.embed_content,
             model="models/embedding-001", 
             content=processed_text,
             task_type="RETRIEVAL_QUERY"  # Specify task_type for queries
