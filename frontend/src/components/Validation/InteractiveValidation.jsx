@@ -397,7 +397,7 @@ const ComprehensiveValidation = () => {
       // Start polling every 8 seconds
       pollingIntervalRef.current = setInterval(() => {
         pollAuditStatus(newAuditSessionId);
-      }, 20000);
+      }, 30000);
 
       // Poll immediately once
       pollAuditStatus(newAuditSessionId);
