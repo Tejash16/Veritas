@@ -30,6 +30,9 @@ class PdfAnalysisService:
         # self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
         self.model = genai.GenerativeModel('gemini-2.5-pro')
         self.ai_enabled = True
+        self.semaphore = asyncio.Semaphore(4)
+        import concurrent.futures
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
         logger.info("Enhanced Gemini 2.5 Pro PDF Service initialized with comprehensive extraction settings")
 
@@ -44,17 +47,23 @@ class PdfAnalysisService:
             doc = fitz.open(pdf_path)
             page_analyses = []
             
+            # Create tasks for parallel processing
+            tasks = []
             for page_num in range(len(doc)):
                 page = doc[page_num]
-                
-                # Extract high-quality page image with coordinates
-                page_data = await self._extract_page_with_coordinates(page, page_num + 1)
-                if len(page_data.get('extracted_values', [])) == 0:
+                tasks.append(self._extract_page_with_coordinates(page, page_num + 1))
+
+            # Execute all pages in parallel with semaphore limiting concurrency
+            page_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Filter valid results
+            for page_data in page_results:
+                if isinstance(page_data, Exception):
+                    logger.error(f"Page extraction failed: {page_data}")
                     continue
-                page_analyses.append(page_data)
+                if len(page_data.get('extracted_values', [])) > 0:
+                    page_analyses.append(page_data)
                 
-                # Rate limiting for Gemini API
-                # await asyncio.sleep(1)
             
             doc.close()
             
@@ -74,12 +83,15 @@ class PdfAnalysisService:
         """
         try:
             # Convert page to high-resolution image
-            mat = fitz.Matrix(2.0, 2.0)  # High quality for better extraction
-            pix = page.get_pixmap(matrix=mat)
-            img_data = pix.tobytes("png")
-            
-            # Convert to PIL Image for Gemini
-            image = Image.open(io.BytesIO(img_data))
+            # Initialize executor if not already done
+
+            # Move CPU-bound image operations to executor
+            loop = asyncio.get_event_loop()
+            image = await loop.run_in_executor(
+                self.executor,
+                self._process_page_image,
+                page
+            )
             
             # Enhanced prompt for better extraction
             prompt = f"""
@@ -131,11 +143,14 @@ class PdfAnalysisService:
             with context related to page number or slide number, ignore that
             and return a blank json {{}}
             """
-            
-            response = self.model.generate_content([prompt, image])
-            result = await self._parse_gemini_json_response_robust(response.text, f"page_{page_num}")
-            
-            # Validate and enhance coordinates
+            async with self.semaphore:
+                response = await loop.run_in_executor(
+                    self.executor,
+                    self.model.generate_content,
+                    [prompt, image]
+                )
+                result = await self._parse_gemini_json_response_robust(response.text, f"page_{page_num}")
+
             result = self._validate_and_enhance_coordinates(result, image.size)
             
             logger.info(f"Page {page_num}: Extracted {len(result.get('extracted_values', []))} values")
@@ -340,7 +355,12 @@ class PdfAnalysisService:
         logger.info("Document synthesis completed successfully")
         return synthesis
 
-
+    def _process_page_image(self, page) -> Image.Image:
+        """CPU-bound image processing operations"""
+        mat = fitz.Matrix(2.0, 2.0)
+        pix = page.get_pixmap(matrix=mat)
+        img_data = pix.tobytes("png")
+        return Image.open(io.BytesIO(img_data))
 
 if __name__ == "__main__":
     async def main():

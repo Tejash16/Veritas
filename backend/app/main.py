@@ -795,8 +795,7 @@ async def start_direct_audit(
         return {
             "status": "audit_started",
             "session_id": session_id,
-            "audit_session_id": audit_session_id,
-            "message": "Audit processing started. Use /audit/status endpoint to check progress.",
+            "audit_session_id": audit_session_id
         }
 
     except Exception as e:
