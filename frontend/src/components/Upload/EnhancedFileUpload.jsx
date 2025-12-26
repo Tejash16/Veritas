@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -21,6 +21,10 @@ const EnhancedFileUpload = () => {
 
   // NEW: local staging before hitting backend
   const [staged, setStaged] = useState({ pdf: null, excel: null });
+
+  // Processing status state
+  const [processingStatus, setProcessingStatus] = useState(null);
+  const pollingIntervalRef = useRef(null);
 
   // Compute presence from staged files
   const hasPDF = !!staged.pdf;
@@ -83,6 +87,44 @@ const EnhancedFileUpload = () => {
     }
   };
 
+  // Polling function to check processing status
+  const pollProcessingStatus = useCallback(async (sid) => {
+    try {
+      const status = await apiService.getProcessingStatus(sid);
+      setProcessingStatus(status);
+
+      // If processing is complete, stop polling and navigate
+      if (status.processing_status === 'completed') {
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+        setProcessing(false);
+        toast.success('Processing completed successfully!');
+        navigate(`/validation/${sid}`);
+      } else if (status.processing_status === 'failed') {
+        if (pollingIntervalRef.current) {
+          clearInterval(pollingIntervalRef.current);
+          pollingIntervalRef.current = null;
+        }
+        setProcessing(false);
+        toast.error(status.processing_message || 'Processing failed');
+      }
+    } catch (error) {
+      console.error('Error polling status:', error);
+      // Don't show error toast for polling failures, just log it
+    }
+  }, [navigate]);
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+      }
+    };
+  }, []);
+
   const startComprehensiveProcessing = async () => {
     if (!hasPDF || !hasExcel) {
       toast.error('Please upload both a PDF and an Excel file.');
@@ -90,19 +132,25 @@ const EnhancedFileUpload = () => {
     }
 
     setProcessing(true);
+    setProcessingStatus(null);
+
     try {
       // Send BOTH staged files together in one request (single session)
       const sid = await uploadFiles([staged.pdf, staged.excel]);
 
-      // Trigger processing with that session
+      // Trigger processing with that session (returns immediately)
       await apiService.processDocuments(sid);
 
-      // Navigate to validation
-      navigate(`/validation/${sid}`);
+      // Start polling for status every 10 seconds
+      pollingIntervalRef.current = setInterval(() => {
+        pollProcessingStatus(sid);
+      }, 10000);
+
+      // Also poll immediately
+      pollProcessingStatus(sid);
     } catch (error) {
       const msg = error?.response?.data?.detail || error.message || 'Processing failed';
       toast.error('Processing failed: ' + msg);
-    } finally {
       setProcessing(false);
     }
   };
@@ -150,11 +198,45 @@ const EnhancedFileUpload = () => {
       {/* Processing Overlay */}
       {processing && (
         <div className="fixed inset-0 bg-white/98 backdrop-blur flex items-center justify-center z-50 p-4">
-          <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-sm w-full">
+          <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-md w-full">
             <LoadingSpinner size="xl" />
-            <div className="text-center space-y-2">
-              <p className="text-lg font-semibold text-gray-900">Processing</p>
-              <p className="text-sm text-gray-600">Analyzing documents. Please wait...</p>
+            <div className="text-center space-y-3 w-full">
+              <p className="text-lg font-semibold text-gray-900">Processing Documents</p>
+              {processingStatus ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-gray-700 font-medium">
+                    {processingStatus.processing_message || 'Processing...'}
+                  </p>
+                  {processingStatus.total_pages > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs text-gray-600">
+                        <span>PDF Pages</span>
+                        <span>{processingStatus.current_page}/{processingStatus.total_pages}</span>
+                      </div>
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div
+                          className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                          style={{
+                            width: `${(processingStatus.current_page / processingStatus.total_pages) * 100}%`
+                          }}
+                        ></div>
+                      </div>
+                    </div>
+                  )}
+                  {processingStatus.pdf_values_extracted > 0 && (
+                    <p className="text-xs text-gray-600">
+                      {processingStatus.pdf_values_extracted} PDF values extracted
+                    </p>
+                  )}
+                  {processingStatus.excel_embeddings_created > 0 && (
+                    <p className="text-xs text-gray-600">
+                      {processingStatus.excel_embeddings_created}/{processingStatus.total_excel_cells} Excel embeddings created
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-600">Initializing processing...</p>
+              )}
             </div>
           </div>
         </div>
