@@ -45,31 +45,71 @@ class EnhancedGeminiService:
         
         logger.info("Enhanced Gemini Service initialized with improved extraction algorithms")
 
-    async def extract_comprehensive_pdf_data(self, pdf_path: str) -> Dict[str, Any]:
-        """Enhanced PDF extraction with multi-modal approach"""
+    async def extract_comprehensive_pdf_data(
+        self,
+        pdf_path: str,
+        db_session=None,
+        session_id: str = None
+    ) -> Dict[str, Any]:
+        """
+        Enhanced PDF extraction with multi-modal approach
+        Updates processing status in database if db_session and session_id are provided
+        """
         logger.info(f"Starting enhanced PDF extraction: {pdf_path}")
-        
+
         try:
             pd = PdfAnalysisService()
-            result = await pd.extract_comprehensive_pdf_data(pdf_path)
-    
+            result = await pd.extract_comprehensive_pdf_data(
+                pdf_path,
+                db_session=db_session,
+                session_id=session_id
+            )
+
             return result
-            
+
         except Exception as e:
             logger.error(f"PDF extraction failed: {e}")
             raise
 
-    async def analyze_excel_comprehensive(self, excel_path: str) -> Dict[str, Any]:
-        """Enhanced Excel analysis with better structure detection"""
+    async def analyze_excel_comprehensive(
+        self,
+        excel_path: str,
+        db_session=None,
+        session_id: str = None
+    ) -> Dict[str, Any]:
+        """
+        Enhanced Excel analysis with better structure detection
+        Updates processing status in database if db_session and session_id are provided
+        """
         logger.info(f"Starting enhanced Excel analysis: {excel_path}")
+
         try:
+            # Create progress callback if db session provided
+            progress_callback = None
+            if db_session and session_id:
+                def progress_callback(phase: str, current: int, total: int, message: str):
+                    """Callback to update Excel extraction progress"""
+                    try:
+                        from app.database import EnhancedUploadSession
+                        session = db_session.query(EnhancedUploadSession).filter(
+                            EnhancedUploadSession.session_id == session_id
+                        ).first()
+                        if session:
+                            session.excel_embeddings_created = current
+                            session.total_excel_cells = total
+                            session.processing_message = message
+                            db_session.commit()
+                    except Exception as e:
+                        logger.error(f"Failed to update Excel progress: {e}")
+
             ea = ExcelAuditSystem()
-            result = ea.analyse_excel_comprehensive(excel_path)
-            # print(result)
+            result = ea.analyse_excel_comprehensive(excel_path, progress_callback)
+
             self.vector_db_path = result.faiss_index_path
             analysed_values = result.analysedValues
             logger.info(f"Excel analysis completed: {analysed_values} potential sources identified")
-            result = {
+
+            result_dict = {
                 "workbook_summary": {
                     "total_sheets_processed": '',
                     "total_potential_sources": '',
@@ -78,7 +118,7 @@ class EnhancedGeminiService:
                 "potential_sources": analysed_values,
                 "sheet_analyses": ''
             }
-            return result
+            return result_dict
         except Exception as e:
             logger.error(f"Excel extraction failed: {e}")
             raise
