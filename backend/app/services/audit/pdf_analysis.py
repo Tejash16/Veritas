@@ -14,6 +14,7 @@ from decouple import config
 import re
 from datetime import datetime
 import math
+import threading
 
 # Configure logging
 logger = structlog.get_logger()
@@ -53,6 +54,9 @@ class PdfAnalysisService:
             doc = fitz.open(pdf_path)
             total_pages = len(doc)
             page_analyses = []
+            
+            # Thread lock for safe list operations
+            page_analyses_lock = threading.Lock()
 
             # Update total pages if db session provided
             if db_session and session_id:
@@ -62,39 +66,57 @@ class PdfAnalysisService:
                 ).first()
                 if session:
                     session.total_pages = total_pages
-                    session.current_page = 0
+                    session.pages_completed = 0
                     session.processing_message = f"Extracting PDF data (0/{total_pages} pages)"
                     db_session.commit()
+                    logger.info(f"✓ Initial status committed: {total_pages} pages to process")
 
-            # Create tasks for parallel processing
+            # Process pages with immediate progress updates
+            async def process_page_with_progress(page, page_num):
+                """Process a single page and update database immediately"""
+                try:
+                    page_data = await self._extract_page_with_coordinates(page, page_num)
+                    
+                    # Update progress immediately after this page is done
+                    if db_session and session_id and len(page_data.get('extracted_values', [])) > 0:
+                        # Use lock to safely modify shared list and database
+                        with page_analyses_lock:
+                            page_analyses.append(page_data)
+
+                            from app.database import EnhancedUploadSession
+                            session = db_session.query(EnhancedUploadSession).filter(
+                                EnhancedUploadSession.session_id == session_id
+                            ).first()
+                            if session:
+                                # Increment pages_completed (monotonically increasing)
+                                session.pages_completed = len(page_analyses)
+                                total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
+                                session.pdf_values_extracted = total_values
+                                session.processing_message = f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)"
+                                db_session.commit()
+                                logger.info(f"✓ Progress committed: {len(page_analyses)}/{total_pages} pages, {total_values} values")
+                    
+                    return page_data
+                except Exception as e:
+                    logger.error(f"Page {page_num} extraction failed: {e}")
+                    return e
+
+            # Create tasks for parallel processing with immediate updates
             tasks = []
             for page_num in range(len(doc)):
                 page = doc[page_num]
-                tasks.append(self._extract_page_with_coordinates(page, page_num + 1))
+                tasks.append(process_page_with_progress(page, page_num + 1))
 
-            # Execute all pages in parallel with semaphore limiting concurrency
+            # Execute all pages in parallel
             page_results = await asyncio.gather(*tasks, return_exceptions=True)
 
-            # Filter valid results and update progress
-            for idx, page_data in enumerate(page_results):
-                if isinstance(page_data, Exception):
-                    logger.error(f"Page extraction failed: {page_data}")
-                    continue
-                if len(page_data.get('extracted_values', [])) > 0:
-                    page_analyses.append(page_data)
-
-                # Update progress after each page
-                if db_session and session_id and (idx + 1) % 1 == 0:  # Update every page
-                    from app.database import EnhancedUploadSession
-                    session = db_session.query(EnhancedUploadSession).filter(
-                        EnhancedUploadSession.session_id == session_id
-                    ).first()
-                    if session:
-                        session.current_page = idx + 1
-                        total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
-                        session.pdf_values_extracted = total_values
-                        session.processing_message = f"Extracting PDF data ({idx + 1}/{total_pages} pages, {total_values} values found)"
-                        db_session.commit()
+            # Add any pages that weren't added yet (those with no values)
+            with page_analyses_lock:
+                for page_data in page_results:
+                    if isinstance(page_data, Exception):
+                        continue
+                    if page_data not in page_analyses and len(page_data.get('extracted_values', [])) == 0:
+                        page_analyses.append(page_data)
 
             doc.close()
 
@@ -109,9 +131,11 @@ class PdfAnalysisService:
                 ).first()
                 if session:
                     total_values = len(comprehensive_data.get('all_extracted_values', []))
+                    session.pages_completed = total_pages  # All pages processed
                     session.pdf_values_extracted = total_values
                     session.processing_message = f"PDF extraction complete ({total_pages} pages, {total_values} values)"
                     db_session.commit()
+                    logger.info(f"✓ Final status committed: {total_values} values extracted")
 
             logger.info(f"PDF extraction completed: {len(comprehensive_data.get('all_extracted_values', []))} values found")
             return comprehensive_data
