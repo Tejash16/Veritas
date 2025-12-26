@@ -89,6 +89,11 @@ class EnhancedApiService {
     return response;
   }
 
+  async getProcessingStatus(sessionId) {
+    const response = await this.client.get(`/process/status/${sessionId}`);
+    return response;
+  }
+
   // Audit Results
   async getAuditResults(auditSessionId) {
     const response = await this.client.get(`/audit/results/${auditSessionId}`);
