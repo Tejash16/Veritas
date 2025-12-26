@@ -61,6 +61,16 @@ class EnhancedUploadSession(Base):
     # New fields for comprehensive tracking
     comprehensive_statistics = Column(JSON, nullable=True, default=None)
     extraction_performance = Column(JSON, nullable=True, default=None)
+    # Processing status tracking fields (for polling)
+    processing_status = Column(String, default="pending")  # pending, processing, completed, failed
+    processing_message = Column(String, nullable=True, default=None)
+    current_page = Column(Integer, default=0)
+    total_pages = Column(Integer, default=0)
+    pdf_values_extracted = Column(Integer, default=0)
+    excel_embeddings_created = Column(Integer, default=0)
+    total_excel_cells = Column(Integer, default=0)
+    processing_start_date = Column(DateTime, nullable=True, default=None)
+    processing_completion_date = Column(DateTime, nullable=True, default=None)
 
 
 class User(Base):
