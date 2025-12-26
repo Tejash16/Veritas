@@ -28,6 +28,7 @@ from app.database import (
     User,
     DirectAuditSession,
     initialize_database,
+    migrate_database,
     create_default_users,
     get_db
 )
@@ -83,6 +84,9 @@ def verify_token(credentials: HTTPAuthorizationCredentials) -> dict:
 
 # Initialize database
 initialize_database()
+
+# Run database migrations
+migrate_database()
 
 # Create default users
 create_default_users(hash_password)
@@ -299,6 +303,7 @@ async def upload_documents_enhanced(
     upload_session.total_size = total_size
     upload_session.status = "completed"
     db.commit()
+    logger.info(f"✓ Status committed: completed")
 
     logger.info(f"Upload completed: {len(uploaded_documents)} files, session: {session_id}")
 
@@ -343,6 +348,7 @@ async def process_comprehensive_in_background(session_id: str):
             session.processing_status = "failed"
             session.processing_message = "Documents not found"
             db.commit()
+            logger.info(f"✓ Status committed: processing")
             return
 
         # Update status to processing
@@ -350,11 +356,13 @@ async def process_comprehensive_in_background(session_id: str):
         session.processing_message = "Initializing document processing..."
         session.processing_start_date = start_time
         db.commit()
+        logger.info(f"✓ Status committed: processing")
         # Process PDF with comprehensive extraction
         logger.info(f"COMPREHENSIVE PDF processing: {pdf_doc.filename}")
         pdf_doc.processing_status = "processing"
         session.processing_message = f"Extracting data from PDF: {pdf_doc.filename}"
         db.commit()
+        logger.info(f"✓ Status committed: processing")
 
         # Pass db session to PDF extraction for status updates
         pdf_analysis = await enhanced_gemini_service.extract_comprehensive_pdf_data(
@@ -368,6 +376,7 @@ async def process_comprehensive_in_background(session_id: str):
         pdf_doc.processed_date = datetime.now(timezone.utc)
         session.processing_message = "PDF extraction completed"
         db.commit()
+        logger.info(f"✓ Status committed: processing")
         
         # Process ALL Excel files with COMPREHENSIVE extraction (NO LIMITS)
         all_excel_values = []
@@ -385,6 +394,7 @@ async def process_comprehensive_in_background(session_id: str):
             excel_doc.processing_status = "processing"
             session.processing_message = f"Extracting data from Excel: {excel_doc.filename}"
             db.commit()
+            logger.info(f"✓ Status committed: processing")
 
             try:
                 # Use the NEW comprehensive Excel extraction with status updates
@@ -409,6 +419,7 @@ async def process_comprehensive_in_background(session_id: str):
                 comprehensive_statistics["processing_errors"] += 1
                 session.processing_message = f"Error processing {excel_doc.filename}: {str(excel_error)}"
                 db.commit()
+                logger.info(f"✓ Status committed: processing")
                 # Continue with other files instead of failing completely
                 continue
         
@@ -454,6 +465,7 @@ async def process_comprehensive_in_background(session_id: str):
         session.processing_completion_date = end_time
 
         db.commit()
+        logger.info(f"✓ Status committed: processing")
 
         pdf_count = len(pdf_analysis.get('all_extracted_values', []))
         excel_count = total_excel_values
@@ -474,6 +486,7 @@ async def process_comprehensive_in_background(session_id: str):
                 session.processing_status = "failed"
                 session.processing_message = f"Processing failed: {str(e)}"
                 db.commit()
+                logger.info(f"✓ Status committed: processing")
         except Exception as db_error:
             logger.error(f"Failed to update session status: {db_error}")
     finally:
@@ -519,6 +532,7 @@ async def process_documents_comprehensive(
         session.processing_message = "Processing queued..."
         session.processing_start_date = datetime.now(timezone.utc)
         db.commit()
+        logger.info(f"✓ Status committed: processing")
 
         logger.info(f"Processing session queued: {session_id}")
 
@@ -544,6 +558,9 @@ async def get_processing_status(
     db: Session = Depends(get_db)
 ):
     """Get current status of document processing (for polling)"""
+    # Expire all cached objects to force fresh read from database
+    db.expire_all()
+
     session = db.query(EnhancedUploadSession).filter(
         EnhancedUploadSession.session_id == session_id,
         EnhancedUploadSession.user_id == current_user.user_id
@@ -552,11 +569,15 @@ async def get_processing_status(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    # Refresh the session object to get the latest data from the database
+    db.refresh(session)
+
     return {
         "session_id": session.session_id,
         "processing_status": session.processing_status,
         "processing_message": session.processing_message,
-        "current_page": session.current_page,
+        "pages_completed": session.pages_completed,  # Use this for progress bar (monotonically increasing)
+        "current_page": session.current_page,  # Deprecated: kept for backwards compatibility
         "total_pages": session.total_pages,
         "pdf_values_extracted": session.pdf_values_extracted,
         "excel_embeddings_created": session.excel_embeddings_created,

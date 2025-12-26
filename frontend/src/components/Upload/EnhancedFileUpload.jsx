@@ -144,7 +144,7 @@ const EnhancedFileUpload = () => {
       // Start polling for status every 10 seconds
       pollingIntervalRef.current = setInterval(() => {
         pollProcessingStatus(sid);
-      }, 10000);
+      }, 7000);
 
       // Also poll immediately
       pollProcessingStatus(sid);
@@ -211,13 +211,13 @@ const EnhancedFileUpload = () => {
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs text-gray-600">
                         <span>PDF Pages</span>
-                        <span>{processingStatus.current_page}/{processingStatus.total_pages}</span>
+                        <span>{processingStatus.pages_completed || processingStatus.current_page}/{processingStatus.total_pages}</span>
                       </div>
                       <div className="w-full bg-gray-200 rounded-full h-2">
                         <div
                           className="bg-blue-600 h-2 rounded-full transition-all duration-300"
                           style={{
-                            width: `${(processingStatus.current_page / processingStatus.total_pages) * 100}%`
+                            width: `${((processingStatus.pages_completed || processingStatus.current_page) / processingStatus.total_pages) * 100}%`
                           }}
                         ></div>
                       </div>

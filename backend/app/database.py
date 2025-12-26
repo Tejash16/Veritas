@@ -64,7 +64,8 @@ class EnhancedUploadSession(Base):
     # Processing status tracking fields (for polling)
     processing_status = Column(String, default="pending")  # pending, processing, completed, failed
     processing_message = Column(String, nullable=True, default=None)
-    current_page = Column(Integer, default=0)
+    current_page = Column(Integer, default=0)  # Deprecated: use pages_completed instead
+    pages_completed = Column(Integer, default=0)  # Number of pages processed (monotonically increasing)
     total_pages = Column(Integer, default=0)
     pdf_values_extracted = Column(Integer, default=0)
     excel_embeddings_created = Column(Integer, default=0)
@@ -117,6 +118,31 @@ def initialize_database():
     except Exception as e:
         logger.error(f"Database initialization failed: {e}")
         raise
+
+
+def migrate_database():
+    """Run database migrations for schema changes"""
+    db = SessionLocal()
+    try:
+        # Migration: Add pages_completed column if it doesn't exist
+        from sqlalchemy import inspect, text
+        inspector = inspect(engine)
+        columns = [col['name'] for col in inspector.get_columns('enhanced_upload_sessions')]
+
+        if 'pages_completed' not in columns:
+            logger.info("Adding 'pages_completed' column to enhanced_upload_sessions table")
+            with engine.connect() as conn:
+                conn.execute(text("ALTER TABLE enhanced_upload_sessions ADD COLUMN pages_completed INTEGER DEFAULT 0"))
+                conn.commit()
+            logger.info("Migration completed: pages_completed column added")
+        else:
+            logger.info("Migration check: pages_completed column already exists")
+
+    except Exception as e:
+        logger.error(f"Database migration failed: {e}")
+        # Don't raise - allow app to continue even if migration fails
+    finally:
+        db.close()
 
 
 def create_default_users(hash_password_func):
