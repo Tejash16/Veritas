@@ -61,7 +61,7 @@ const Preview = ({ preview, sessionId }) => {
 
     // Split by common delimiters: comma, exclamation mark, pipe, or "and"
     const sheets = sheetName
-      .split(/[,!|]|\s+and\s+/i)
+      .split(/$^/)
       .map(s => s.trim())
       .filter(s => s.length > 0);
 
