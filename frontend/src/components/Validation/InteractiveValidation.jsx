@@ -480,7 +480,7 @@ const ComprehensiveValidation = () => {
                     <div className="w-full bg-gray-200 rounded-full h-2.5 my-4">
                       <div
                         className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
-                        style={{ width: `${(auditStatus.current_batch / auditStatus.total_batches) * 100}%` }}
+                        style={{ width: `${((auditStatus.current_batch-1) / auditStatus.total_batches) * 100}%` }}
                       ></div>
                     </div>
                     <p className="text-sm font-medium text-gray-700">
