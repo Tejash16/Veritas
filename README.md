@@ -272,7 +272,7 @@ uvicorn app.main:app --reload --port 8008
 **Frontend:**
 ```bash
 cd frontend
-npm run dev
+npm run start
 ```
 
 ### Accessing the Application
