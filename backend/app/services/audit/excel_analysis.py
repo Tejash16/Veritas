@@ -13,8 +13,9 @@ from sklearn.cluster import DBSCAN
 import logging
 from pathlib import Path
 import time
-from decouple import config
 import structlog
+
+from app.core.config import get_settings
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
 import numpy as np
 
@@ -61,7 +62,7 @@ class ExcelAuditSystem:
         self.faiss_index = None
         self.embeddings = []
 
-        api_key = config('GOOGLE_API_KEY', default=None)
+        api_key = get_settings().GOOGLE_API_KEY
         if not api_key:
             raise ValueError("GOOGLE_API_KEY is required for Gemini 2.5 Pro")
         

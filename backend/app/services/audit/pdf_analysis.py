@@ -10,11 +10,12 @@ import asyncio
 import os
 import fitz  # PyMuPDF
 import pandas as pd
-from decouple import config
 import re
 from datetime import datetime
 import math
 import threading
+
+from app.core.config import get_settings
 
 # Configure logging
 logger = structlog.get_logger()
@@ -22,7 +23,7 @@ logger = structlog.get_logger()
 class PdfAnalysisService:
     def __init__(self):
         # Get API key from environment
-        api_key = config('GOOGLE_API_KEY', default=None)
+        api_key = get_settings().GOOGLE_API_KEY
         
         if not api_key:
             raise ValueError("GOOGLE_API_KEY is required for Gemini 2.5 Pro")
@@ -60,7 +61,7 @@ class PdfAnalysisService:
 
             # Update total pages if db session provided
             if db_session and session_id:
-                from app.database import EnhancedUploadSession
+                from app.db.models import EnhancedUploadSession
                 session = db_session.query(EnhancedUploadSession).filter(
                     EnhancedUploadSession.session_id == session_id
                 ).first()
@@ -83,7 +84,7 @@ class PdfAnalysisService:
                         with page_analyses_lock:
                             page_analyses.append(page_data)
 
-                            from app.database import EnhancedUploadSession
+                            from app.db.models import EnhancedUploadSession
                             session = db_session.query(EnhancedUploadSession).filter(
                                 EnhancedUploadSession.session_id == session_id
                             ).first()
@@ -125,7 +126,7 @@ class PdfAnalysisService:
 
             # Final status update
             if db_session and session_id:
-                from app.database import EnhancedUploadSession
+                from app.db.models import EnhancedUploadSession
                 session = db_session.query(EnhancedUploadSession).filter(
                     EnhancedUploadSession.session_id == session_id
                 ).first()

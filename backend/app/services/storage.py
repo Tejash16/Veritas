@@ -1,0 +1,87 @@
+"""Upload storage: chunked async writes, magic-byte validation, size limits, path resolution."""
+
+import os
+from pathlib import Path
+
+import aiofiles
+from fastapi import HTTPException, UploadFile
+
+from app.core.config import get_settings
+
+CHUNK_SIZE = 1024 * 1024  # 1 MB
+
+_PDF_MAGIC = b"%PDF"
+_ZIP_MAGIC = b"PK\x03\x04"                        # .xlsx / .xlsm (Office Open XML is a zip)
+_OLE2_MAGIC = bytes.fromhex("D0CF11E0A1B11AE1")   # legacy .xls (OLE2 compound file)
+
+
+class UploadRejected(Exception):
+    """Raised when an upload fails validation; mapped to HTTPException by the router."""
+
+    def __init__(self, status_code: int, detail: str):
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(detail)
+
+
+def validate_magic_bytes(header: bytes, content_type: str, filename: str) -> None:
+    if content_type == "application/pdf":
+        if not header.startswith(_PDF_MAGIC):
+            raise UploadRejected(400, f"File '{filename}' is not a valid PDF")
+    elif content_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+        if not header.startswith(_ZIP_MAGIC):
+            raise UploadRejected(400, f"File '{filename}' is not a valid Excel workbook")
+    elif content_type == "application/vnd.ms-excel":
+        # Legacy .xls is OLE2, but some clients label .xlsx with this type too
+        if not (header.startswith(_OLE2_MAGIC) or header.startswith(_ZIP_MAGIC)):
+            raise UploadRejected(400, f"File '{filename}' is not a valid Excel workbook")
+    else:
+        raise UploadRejected(400, f"Unsupported content type: {content_type}")
+
+
+async def save_upload(file: UploadFile, session_id: str, file_id: str) -> tuple[str, int]:
+    """Stream an upload into UPLOAD_DIR/{session_id}/{file_id}{ext} in 1 MB chunks.
+
+    Validates magic bytes on the first chunk and aborts (deleting the partial
+    file) as soon as the size limit is exceeded. Returns (file_path, size).
+    """
+    settings = get_settings()
+    max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
+
+    file_extension = os.path.splitext(file.filename or "")[1]
+    session_dir = settings.UPLOAD_DIR / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    file_path = session_dir / f"{file_id}{file_extension}"
+
+    size = 0
+    first_chunk = True
+    try:
+        async with aiofiles.open(file_path, "wb") as out:
+            while True:
+                chunk = await file.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                if first_chunk:
+                    validate_magic_bytes(chunk[:8], file.content_type, file.filename)
+                    first_chunk = False
+                size += len(chunk)
+                if size > max_bytes:
+                    raise UploadRejected(
+                        413, f"File '{file.filename}' exceeds the {settings.MAX_UPLOAD_MB} MB limit"
+                    )
+                await out.write(chunk)
+        if first_chunk:
+            raise UploadRejected(400, f"File '{file.filename}' is empty")
+    except UploadRejected:
+        file_path.unlink(missing_ok=True)
+        raise
+
+    return str(file_path), size
+
+
+def resolve_document_path(document) -> Path:
+    """Resolve a Document row to its on-disk path (server-generated, never user input)."""
+    path = Path(document.file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File not found on disk")
+    return path
