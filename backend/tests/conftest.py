@@ -1,5 +1,14 @@
 """Test fixtures.
 
+Tests run against a real Postgres (Phase 2 dropped SQLite entirely). Start the
+compose database first:
+
+    docker compose up -d postgres
+
+then run `pytest` from backend/. Override the connection with TEST_DATABASE_URL
+if your Postgres lives elsewhere (the user must be able to create databases).
+The veritas_test database is dropped and recreated on every run.
+
 IMPORTANT: the environment overrides below must run before any `app.*` import —
 `get_settings()` is lru_cached, so the first import freezes the configuration.
 """
@@ -12,17 +21,59 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # backend/ on sys.path
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND_DIR))  # backend/ on sys.path
 
 _tmp = tempfile.mkdtemp(prefix="veritas-test-")
 os.environ["SECRET_KEY"] = "test-secret-key"
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+psycopg://veritas:change-me-dev-only@127.0.0.1:5432/veritas_test",
+)
 os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
 os.environ["MAX_UPLOAD_MB"] = "1"  # keeps the oversize test cheap (~1.1 MB payload)
 os.environ["CORS_ORIGINS"] = ""
 # Empty string overrides any key in backend/.env (env vars beat env_file):
 # proves the app boots without an AI key
 os.environ["GOOGLE_API_KEY"] = ""
+
+
+def _recreate_test_database() -> None:
+    """Drop and recreate the test database, then migrate and seed it."""
+    import psycopg
+    from sqlalchemy.engine.url import make_url
+
+    url = make_url(os.environ["DATABASE_URL"])
+    test_db_name = url.database
+
+    # Connect to the maintenance DB to drop/create the test DB
+    admin_dsn = (
+        f"postgresql://{url.username}:{url.password}"
+        f"@{url.host}:{url.port or 5432}/postgres"
+    )
+    try:
+        with psycopg.connect(admin_dsn, autocommit=True) as conn:
+            conn.execute(f'DROP DATABASE IF EXISTS "{test_db_name}" WITH (FORCE)')
+            conn.execute(f'CREATE DATABASE "{test_db_name}"')
+    except psycopg.OperationalError as e:
+        raise RuntimeError(
+            "Cannot reach Postgres for tests — start it with "
+            "`docker compose up -d postgres` (or set TEST_DATABASE_URL)."
+        ) from e
+
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(cfg, "head")
+
+    from app.db.seed import seed_demo_users
+
+    seed_demo_users()
+
+
+_recreate_test_database()
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -31,7 +82,7 @@ from app.main import create_app  # noqa: E402
 
 @pytest.fixture(scope="session")
 def client():
-    # Context manager triggers lifespan (DB init + default-user seeding)
+    # Context manager triggers lifespan (logging setup + upload dir creation)
     with TestClient(create_app()) as c:
         yield c
 
