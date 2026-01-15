@@ -10,12 +10,14 @@ pydantic-settings==2.11.0
 
 # ---- Database ----
 SQLAlchemy==2.0.43
+alembic==1.16.5
+psycopg[binary]==3.2.10
+pgvector==0.4.1
 
 # ---- Authentication & Security ----
 cryptography==46.0.2
 bcrypt==5.0.0
 passlib==1.7.4
-python-decouple==3.8
 PyJWT==2.10.1
 
 # ---- PDF & Excel Processing ----

@@ -43,7 +43,9 @@ async def save_upload(file: UploadFile, session_id: str, file_id: str) -> tuple[
     """Stream an upload into UPLOAD_DIR/{session_id}/{file_id}{ext} in 1 MB chunks.
 
     Validates magic bytes on the first chunk and aborts (deleting the partial
-    file) as soon as the size limit is exceeded. Returns (file_path, size).
+    file) as soon as the size limit is exceeded. Returns (stored_path, size),
+    where stored_path is RELATIVE to UPLOAD_DIR — the DB must never hold
+    host-absolute paths (they don't survive the host/container boundary).
     """
     settings = get_settings()
     max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
@@ -76,12 +78,12 @@ async def save_upload(file: UploadFile, session_id: str, file_id: str) -> tuple[
         file_path.unlink(missing_ok=True)
         raise
 
-    return str(file_path), size
+    return f"{session_id}/{file_id}{file_extension}", size
 
 
 def resolve_document_path(document) -> Path:
-    """Resolve a Document row to its on-disk path (server-generated, never user input)."""
-    path = Path(document.file_path)
+    """Resolve a Document row's relative stored_path against UPLOAD_DIR."""
+    path = get_settings().UPLOAD_DIR / document.stored_path
     if not path.is_file():
         raise HTTPException(status_code=404, detail="File not found on disk")
     return path

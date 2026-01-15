@@ -61,14 +61,17 @@ class PdfAnalysisService:
 
             # Update total pages if db session provided
             if db_session and session_id:
-                from app.db.models import EnhancedUploadSession
-                session = db_session.query(EnhancedUploadSession).filter(
-                    EnhancedUploadSession.session_id == session_id
+                from app.db.models import AuditSession, merge_result
+                session = db_session.query(AuditSession).filter(
+                    AuditSession.id == session_id
                 ).first()
                 if session:
-                    session.total_pages = total_pages
-                    session.pages_completed = 0
-                    session.processing_message = f"Extracting PDF data (0/{total_pages} pages)"
+                    session.progress = 0
+                    merge_result(session, {"progress": {
+                        "total_pages": total_pages,
+                        "pages_completed": 0,
+                        "message": f"Extracting PDF data (0/{total_pages} pages)",
+                    }})
                     db_session.commit()
                     logger.info(f"✓ Initial status committed: {total_pages} pages to process")
 
@@ -84,16 +87,19 @@ class PdfAnalysisService:
                         with page_analyses_lock:
                             page_analyses.append(page_data)
 
-                            from app.db.models import EnhancedUploadSession
-                            session = db_session.query(EnhancedUploadSession).filter(
-                                EnhancedUploadSession.session_id == session_id
+                            from app.db.models import AuditSession, merge_result
+                            session = db_session.query(AuditSession).filter(
+                                AuditSession.id == session_id
                             ).first()
                             if session:
-                                # Increment pages_completed (monotonically increasing)
-                                session.pages_completed = len(page_analyses)
+                                # pages_completed is monotonically increasing
                                 total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
-                                session.pdf_values_extracted = total_values
-                                session.processing_message = f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)"
+                                session.progress = len(page_analyses)
+                                merge_result(session, {"progress": {
+                                    "pages_completed": len(page_analyses),
+                                    "pdf_values_extracted": total_values,
+                                    "message": f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)",
+                                }})
                                 db_session.commit()
                                 logger.info(f"✓ Progress committed: {len(page_analyses)}/{total_pages} pages, {total_values} values")
                     
@@ -126,15 +132,18 @@ class PdfAnalysisService:
 
             # Final status update
             if db_session and session_id:
-                from app.db.models import EnhancedUploadSession
-                session = db_session.query(EnhancedUploadSession).filter(
-                    EnhancedUploadSession.session_id == session_id
+                from app.db.models import AuditSession, merge_result
+                session = db_session.query(AuditSession).filter(
+                    AuditSession.id == session_id
                 ).first()
                 if session:
                     total_values = len(comprehensive_data.get('all_extracted_values', []))
-                    session.pages_completed = total_pages  # All pages processed
-                    session.pdf_values_extracted = total_values
-                    session.processing_message = f"PDF extraction complete ({total_pages} pages, {total_values} values)"
+                    session.progress = total_pages
+                    merge_result(session, {"progress": {
+                        "pages_completed": total_pages,  # All pages processed
+                        "pdf_values_extracted": total_values,
+                        "message": f"PDF extraction complete ({total_pages} pages, {total_values} values)",
+                    }})
                     db_session.commit()
                     logger.info(f"✓ Final status committed: {total_values} values extracted")
 

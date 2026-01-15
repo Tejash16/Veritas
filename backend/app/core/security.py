@@ -14,7 +14,7 @@ from jwt.exceptions import ExpiredSignatureError, InvalidSignatureError, PyJWTEr
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import User
+from app.db.models import User, uuid_or_none
 from app.db.session import get_db
 
 security = HTTPBearer()
@@ -63,9 +63,11 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     payload = verify_token(credentials)
-    user_id = payload.get("sub")
+    user_id = uuid_or_none(payload.get("sub"))
+    if user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    user = db.query(User).filter(User.user_id == user_id).first()
-    if user is None:
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user

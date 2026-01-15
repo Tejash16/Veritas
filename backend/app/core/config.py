@@ -18,8 +18,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
-    # Database
-    DATABASE_URL: str = "sqlite:///./veritas.db"
+    # Database — required, no default: the app refuses to start without it
+    # (Postgres-only since Phase 2; SQLite support is gone)
+    DATABASE_URL: str
 
     # File uploads
     UPLOAD_DIR: Path = Path("./uploads")

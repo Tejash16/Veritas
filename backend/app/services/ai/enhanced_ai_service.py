@@ -80,14 +80,16 @@ class EnhancedGeminiService:
                 def progress_callback(phase: str, current: int, total: int, message: str):
                     """Callback to update Excel extraction progress"""
                     try:
-                        from app.db.models import EnhancedUploadSession
-                        session = db_session.query(EnhancedUploadSession).filter(
-                            EnhancedUploadSession.session_id == session_id
+                        from app.db.models import AuditSession, merge_result
+                        session = db_session.query(AuditSession).filter(
+                            AuditSession.id == session_id
                         ).first()
                         if session:
-                            session.excel_embeddings_created = current
-                            session.total_excel_cells = total
-                            session.processing_message = message
+                            merge_result(session, {"progress": {
+                                "excel_embeddings_created": current,
+                                "total_excel_cells": total,
+                                "message": message,
+                            }})
                             db_session.commit()
                     except Exception as e:
                         logger.error(f"Failed to update Excel progress: {e}")
@@ -136,16 +138,19 @@ class EnhancedGeminiService:
             # Update database progress if db_session and audit_session_id are provided
             if db_session and audit_session_id:
                 try:
-                    from app.db.models import DirectAuditSession
+                    from app.db.models import AuditSession, merge_result
 
                     def update_progress():
                         """Helper function to update progress in thread"""
-                        audit_session = db_session.query(DirectAuditSession).filter(
-                            DirectAuditSession.audit_session_id == audit_session_id
+                        audit_session = db_session.query(AuditSession).filter(
+                            AuditSession.id == audit_session_id
                         ).first()
                         if audit_session:
-                            audit_session.current_batch = batch_num + 1
-                            audit_session.processing_message = f"Processing batch {batch_num + 1} of {total_batches}"
+                            audit_session.progress = batch_num + 1
+                            merge_result(audit_session, {"progress": {
+                                "current_batch": batch_num + 1,
+                                "message": f"Processing batch {batch_num + 1} of {total_batches}",
+                            }})
                             db_session.commit()
                         return True
 

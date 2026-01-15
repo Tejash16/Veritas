@@ -1,16 +1,17 @@
-"""Database engine and session management."""
+"""Database engine and session management (Postgres-only)."""
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import get_settings
 
-_database_url = get_settings().DATABASE_URL
-
-# check_same_thread is a SQLite-only argument; passing it to other drivers breaks them
-_connect_args = {"check_same_thread": False} if _database_url.startswith("sqlite") else {}
-
-engine = create_engine(_database_url, connect_args=_connect_args)
+# 2 uvicorn workers x (5 + 10) = 30 max connections, well under Postgres' default 100
+engine = create_engine(
+    get_settings().DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=10,
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

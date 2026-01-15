@@ -1,98 +1,133 @@
-"""SQLAlchemy models for Veritas AI Auditor."""
+"""SQLAlchemy models for Veritas AI Auditor — Postgres-only unified schema.
 
-from datetime import datetime, timezone
+The schema is owned by Alembic (alembic/versions/0001_baseline.py); these
+models must stay in sync with it.
+"""
 
-from sqlalchemy import Column, DateTime, Integer, JSON, String
-from sqlalchemy.orm import declarative_base
+import uuid
+from datetime import datetime
 
-Base = declarative_base()
-
-
-class Document(Base):
-    """Document model for tracking uploaded files"""
-    __tablename__ = "documents"
-
-    id = Column(Integer, primary_key=True, index=True)
-    file_id = Column(String, unique=True, index=True)
-    filename = Column(String, nullable=False)
-    file_path = Column(String, nullable=False)
-    content_type = Column(String, nullable=False)
-    file_size = Column(Integer, nullable=False)
-    document_type = Column(String, nullable=False)
-    session_id = Column(String, index=True)
-    user_id = Column(String, index=True)
-    upload_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    processing_status = Column(String, default="uploaded")
-    extracted_data = Column(JSON, nullable=True, default=None)
-    comprehensive_analysis = Column(JSON, nullable=True, default=None)  # For comprehensive extraction
-    extraction_metadata = Column(JSON, nullable=True, default=None)     # For extraction statistics
-    processed_date = Column(DateTime, nullable=True, default=None)
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
-class EnhancedUploadSession(Base):
-    """Enhanced upload session for tracking document uploads and processing"""
-    __tablename__ = "enhanced_upload_sessions"
+class Base(DeclarativeBase):
+    pass
 
-    id = Column(Integer, primary_key=True, index=True)
-    session_id = Column(String, unique=True, index=True)
-    user_id = Column(String, index=True)
-    pdf_document_id = Column(String, nullable=True)
-    excel_document_ids = Column(JSON, nullable=True)
-    extraction_results = Column(JSON, nullable=True)
-    validation_data = Column(JSON, nullable=True)
-    validated_pdf_values = Column(JSON, nullable=True, default=None)
-    validated_excel_values = Column(JSON, nullable=True, default=None)
-    total_files = Column(Integer, default=0)
-    total_size = Column(Integer, default=0)
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    status = Column(String, default="active")
-    # New fields for comprehensive tracking
-    comprehensive_statistics = Column(JSON, nullable=True, default=None)
-    extraction_performance = Column(JSON, nullable=True, default=None)
-    # Processing status tracking fields (for polling)
-    processing_status = Column(String, default="pending")  # pending, processing, completed, failed
-    processing_message = Column(String, nullable=True, default=None)
-    current_page = Column(Integer, default=0)  # Deprecated: use pages_completed instead
-    pages_completed = Column(Integer, default=0)  # Number of pages processed (monotonically increasing)
-    total_pages = Column(Integer, default=0)
-    pdf_values_extracted = Column(Integer, default=0)
-    excel_embeddings_created = Column(Integer, default=0)
-    total_excel_cells = Column(Integer, default=0)
-    processing_start_date = Column(DateTime, nullable=True, default=None)
-    processing_completion_date = Column(DateTime, nullable=True, default=None)
+
+def _new_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def uuid_or_none(value: str) -> str | None:
+    """Normalize an externally-supplied id, or None if it is not a UUID.
+
+    Binding a malformed string against a native uuid column raises at query
+    time (a 500); callers must guard with this and 404/401 instead.
+    """
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def merge_result(session: "AuditSession", patch: dict) -> None:
+    """One-level-deep merge into session.result.
+
+    JSONB columns do not track in-place mutation — writes must reassign the
+    attribute, which this helper guarantees.
+    """
+    base = dict(session.result or {})
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            base[key] = {**base[key], **value}
+        else:
+            base[key] = value
+    session.result = base
 
 
 class User(Base):
-    """User model for authentication and authorization"""
+    """Application user. Interim demo users are seeded by app/db/seed.py."""
+
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(String, unique=True, index=True)
-    username = Column(String, unique=True, index=True)
-    email = Column(String, unique=True, index=True)
-    hashed_password = Column(String, nullable=False)
-    role = Column(String, default="analyst")
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    last_login = Column(DateTime, nullable=True)
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_new_uuid)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(128))
+    role: Mapped[str] = mapped_column(String(16))  # 'admin' | 'auditor'
+    is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+    must_change_password: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (CheckConstraint("role IN ('admin','auditor')", name="ck_users_role"),)
 
 
-class DirectAuditSession(Base):
-    """Direct audit session for tracking validation audits"""
-    __tablename__ = "direct_audit_sessions"
+class AuditSession(Base):
+    """Unified session row for both upload/validation flows and direct audits.
 
-    id = Column(Integer, primary_key=True, index=True)
-    audit_session_id = Column(String, unique=True, index=True)
-    upload_session_id = Column(String, index=True)
-    user_id = Column(String, index=True)
-    validated_pdf_values = Column(JSON, nullable=True)
-    validated_excel_values = Column(JSON, nullable=True)
-    audit_results = Column(JSON, nullable=True)
-    created_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    status = Column(String, default="pending")  # pending, processing, completed, failed
-    completion_date = Column(DateTime, nullable=True)
-    # New field for comprehensive audit metadata
-    comprehensive_audit_metadata = Column(JSON, nullable=True, default=None)
-    # Progress tracking fields
-    current_batch = Column(Integer, default=0)
-    total_batches = Column(Integer, default=0)
-    processing_message = Column(String, nullable=True, default=None)
+    kind='validation': the upload + comprehensive-processing session.
+        result = {documents: {pdf, excel[]}, totals, extraction, validation_data,
+                  validated: {pdf_values, excel_values}, statistics, performance,
+                  progress: {...}}
+    kind='direct_audit': one audit run; parent_id links back to its
+        validation session.
+        result = {input: {pdf_values, excel_values}, metadata, audit_results,
+                  progress: {...}}
+
+    All result writes go through merge_result() — never mutate in place.
+    """
+
+    __tablename__ = "audit_sessions"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    parent_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("audit_sessions.id", ondelete="CASCADE"),
+        nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))  # 'validation' | 'direct_audit'
+    status: Mapped[str] = mapped_column(String(16), default="uploaded", server_default="uploaded")
+    progress: Mapped[int] = mapped_column(default=0, server_default="0")
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('validation','direct_audit')", name="ck_audit_sessions_kind"),
+    )
+
+
+class Document(Base):
+    """Uploaded file metadata. stored_path is relative to settings.UPLOAD_DIR."""
+
+    __tablename__ = "documents"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_new_uuid)
+    session_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("audit_sessions.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(8))  # 'pdf' | 'excel'
+    original_filename: Mapped[str] = mapped_column(String(512))
+    stored_path: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    content_type: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (CheckConstraint("kind IN ('pdf','excel')", name="ck_documents_kind"),)

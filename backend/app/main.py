@@ -8,19 +8,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.core.security import hash_password
-from app.db.init_db import create_default_users, initialize_database, migrate_database
 from app.routers import audit, auth, excel, files, meta, processing, uploads, validation
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Schema is owned by Alembic (run in the entrypoint before the workers
+    # fork), demo seeding by app/db/seed.py — the lifespan never touches the DB.
     settings = get_settings()
     configure_logging(settings.DEBUG)
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    initialize_database()
-    migrate_database()
-    create_default_users(hash_password)
     yield
 
 
@@ -60,4 +57,4 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8008, reload=True)
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8008, reload=True)
