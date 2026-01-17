@@ -12,10 +12,11 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.core.tasks import spawn
-from app.db.models import DirectAuditSession, Document, EnhancedUploadSession, User
+from app.db.models import AuditSession, Document, User, merge_result, uuid_or_none
 from app.db.session import SessionLocal, get_db
 from app.schemas.common import normalize_excel_values
 from app.services.ai.enhanced_ai_service import get_ai_service
+from app.services.storage import resolve_document_path
 
 logger = structlog.get_logger()
 
@@ -78,45 +79,57 @@ async def get_validation_data(
     """Get comprehensive validation data for direct value validation"""
     logger.info(f"Loading validation data for session: {session_id}")
 
-    session = db.query(EnhancedUploadSession).filter(
-        EnhancedUploadSession.session_id == session_id,
-        EnhancedUploadSession.user_id == current_user.user_id
+    sid = uuid_or_none(session_id)
+    if sid is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session = db.query(AuditSession).filter(
+        AuditSession.id == sid,
+        AuditSession.user_id == current_user.id,
+        AuditSession.kind == "validation"
     ).first()
 
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    if not session.extraction_results:
+    result = session.result or {}
+    extraction_results = result.get("extraction")
+    if not extraction_results:
         raise HTTPException(status_code=404, detail="No extraction results available")
 
     try:
+        doc_ids = result.get("documents", {})
+
         # Get PDF document
         pdf_doc = db.query(Document).filter(
-            Document.file_id == session.pdf_document_id
-        ).first()
+            Document.id == doc_ids.get("pdf")
+        ).first() if doc_ids.get("pdf") else None
 
         if not pdf_doc:
             raise HTTPException(status_code=404, detail="PDF document not found")
 
-        # Get Excel documents - CRITICAL: Get file_id for Excel viewer
-        excel_docs = db.query(Document).filter(
-            Document.file_id.in_(session.excel_document_ids or [])
-        ).all()
+        # Get Excel documents in upload order - CRITICAL: file id drives the Excel viewer
+        excel_ids = doc_ids.get("excel") or []
+        excel_docs_by_id = {
+            doc.id: doc
+            for doc in db.query(Document).filter(Document.id.in_(excel_ids)).all()
+        }
+        excel_docs = [excel_docs_by_id[eid] for eid in excel_ids if eid in excel_docs_by_id]
 
         # Use first Excel file's ID for the viewer
         excel_file_id = None
         if excel_docs:
-            excel_file_id = excel_docs[0].file_id  # This is the UUID file_id
+            excel_file_id = excel_docs[0].id
             logger.info(f"Excel file ID for viewer: {excel_file_id}")
 
         # Generate document preview
-        document_preview = await generate_document_preview(pdf_doc.file_path)
+        document_preview = await generate_document_preview(str(resolve_document_path(pdf_doc)))
 
         # Get extraction results
-        extraction_results = session.extraction_results
-        pdf_values = session.validated_pdf_values or extraction_results.get("all_pdf_values", [])
+        validated = result.get("validated", {})
+        pdf_values = validated.get("pdf_values") or extraction_results.get("all_pdf_values", [])
         excel_norm = normalize_excel_values(
-            session.validated_excel_values or extraction_results.get("all_excel_values")
+            validated.get("excel_values") or extraction_results.get("all_excel_values")
         )
         excel_values_count = excel_norm["count"]
 
@@ -130,9 +143,9 @@ async def get_validation_data(
             "excel_file_id": excel_file_id,
             "excel_documents": [
                 {
-                    "file_id": doc.file_id,
-                    "filename": doc.filename,
-                    "file_path": doc.file_path
+                    "file_id": doc.id,
+                    "filename": doc.original_filename,
+                    "file_path": doc.stored_path
                 }
                 for doc in excel_docs
             ],
@@ -149,7 +162,7 @@ async def get_validation_data(
             }
         }
 
-        session.validation_data = validation_data
+        merge_result(session, {"validation_data": validation_data})
         db.commit()
 
         logger.info(f"Validation data prepared: {len(pdf_values)} PDF values, {excel_values_count} Excel values")
@@ -171,8 +184,9 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
     try:
         logger.info(f"Background audit processing started for: {audit_session_id}")
 
-        audit_session = db.query(DirectAuditSession).filter(
-            DirectAuditSession.audit_session_id == audit_session_id
+        audit_session = db.query(AuditSession).filter(
+            AuditSession.id == audit_session_id,
+            AuditSession.kind == "direct_audit"
         ).first()
 
         if not audit_session:
@@ -181,7 +195,7 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
 
         # Update status to processing
         audit_session.status = "processing"
-        audit_session.processing_message = "Initializing audit process..."
+        merge_result(audit_session, {"progress": {"message": "Initializing audit process..."}})
         db.commit()
 
         start_time = datetime.now(timezone.utc)
@@ -190,8 +204,11 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
         batch_size = 10
         total_batches = math.ceil(len(pdf_values) / batch_size)
 
-        audit_session.total_batches = total_batches
-        audit_session.current_batch = 0
+        audit_session.progress = 0
+        merge_result(audit_session, {"progress": {
+            "total_batches": total_batches,
+            "current_batch": 0,
+        }})
         db.commit()
 
         # Use enhanced Gemini service for comprehensive direct audit with progress updates
@@ -223,17 +240,19 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
             }
         }
 
-        # Save results
-        audit_session.audit_results = enhanced_audit_results
+        # Save results (merge_result reassigns — in-place JSONB mutation never persists)
         audit_session.status = "completed"
-        audit_session.completion_date = datetime.now(timezone.utc)
-        audit_session.processing_message = "Audit completed successfully"
-
-        if audit_session.comprehensive_audit_metadata:
-            audit_session.comprehensive_audit_metadata.update({
+        merge_result(audit_session, {
+            "audit_results": enhanced_audit_results,
+            "metadata": {
                 "completion_timestamp": end_time.isoformat(),
-                "audit_duration_seconds": audit_duration
-            })
+                "audit_duration_seconds": audit_duration,
+            },
+            "progress": {
+                "message": "Audit completed successfully",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        })
 
         db.commit()
 
@@ -248,12 +267,13 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
     except Exception as e:
         logger.error(f"Background audit failed for {audit_session_id}: {e}")
         try:
-            audit_session = db.query(DirectAuditSession).filter(
-                DirectAuditSession.audit_session_id == audit_session_id
+            audit_session = db.query(AuditSession).filter(
+                AuditSession.id == audit_session_id
             ).first()
             if audit_session:
                 audit_session.status = "failed"
-                audit_session.processing_message = f"Audit failed: {str(e)}"
+                audit_session.error = str(e)
+                merge_result(audit_session, {"progress": {"message": f"Audit failed: {str(e)}"}})
                 db.commit()
         except Exception as db_error:
             logger.error(f"Failed to update audit session status: {db_error}")
@@ -271,17 +291,23 @@ async def start_direct_audit(
     """Start direct comprehensive audit of ALL PDF vs ALL Excel values - Returns immediately"""
     logger.info(f"Starting COMPREHENSIVE direct audit for session: {session_id}")
 
-    session = db.query(EnhancedUploadSession).filter(
-        EnhancedUploadSession.session_id == session_id,
-        EnhancedUploadSession.user_id == current_user.user_id
+    sid = uuid_or_none(session_id)
+    if sid is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session = db.query(AuditSession).filter(
+        AuditSession.id == sid,
+        AuditSession.user_id == current_user.id,
+        AuditSession.kind == "validation"
     ).first()
 
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
     # Get validated values
-    pdf_values = session.validated_pdf_values or []
-    excel_norm = normalize_excel_values(session.validated_excel_values)
+    validated = (session.result or {}).get("validated", {})
+    pdf_values = validated.get("pdf_values") or []
+    excel_norm = normalize_excel_values(validated.get("excel_values"))
 
     if len(pdf_values) == 0:
         raise HTTPException(status_code=400, detail="No PDF values available for audit")
@@ -304,15 +330,20 @@ async def start_direct_audit(
             "start_timestamp": datetime.now(timezone.utc).isoformat()
         }
 
-        audit_session = DirectAuditSession(
-            audit_session_id=audit_session_id,
-            upload_session_id=session_id,
-            user_id=current_user.user_id,
-            validated_pdf_values=pdf_values,
-            validated_excel_values=excel_norm,
+        audit_session = AuditSession(
+            id=audit_session_id,
+            user_id=current_user.id,
+            parent_id=session.id,
+            kind="direct_audit",
             status="pending",
-            comprehensive_audit_metadata=audit_metadata,
-            processing_message="Audit queued for processing..."
+            result={
+                "input": {
+                    "pdf_values": pdf_values,
+                    "excel_values": excel_norm,
+                },
+                "metadata": audit_metadata,
+                "progress": {"message": "Audit queued for processing..."},
+            },
         )
 
         db.add(audit_session)

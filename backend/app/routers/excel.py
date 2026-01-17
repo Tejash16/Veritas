@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.models import Document, User
+from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
 from app.schemas.excel import MetaResponse, PageResponse, SheetMeta
 from app.services.storage import resolve_document_path
@@ -23,13 +23,20 @@ MAX_CELLS = 320_000
 
 
 def _get_owned_excel_document(file_id: str, current_user: User, db: Session) -> Document:
-    document = db.query(Document).filter(
-        Document.file_id == file_id,
-        Document.user_id == current_user.user_id,
-        Document.document_type == "excel"
+    # 404 on malformed, missing, and not-owned alike: no existence leak.
+    # Ownership goes through the session (documents no longer carry user_id).
+    fid = uuid_or_none(file_id)
+    if fid is None:
+        raise HTTPException(status_code=404, detail=f"Excel file not found: {file_id}")
+
+    document = db.query(Document).join(
+        AuditSession, Document.session_id == AuditSession.id
+    ).filter(
+        Document.id == fid,
+        AuditSession.user_id == current_user.id,
+        Document.kind == "excel"
     ).first()
 
-    # 404 on both missing and not-owned: no existence leak
     if not document:
         raise HTTPException(status_code=404, detail=f"Excel file not found: {file_id}")
     return document

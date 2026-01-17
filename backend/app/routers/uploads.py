@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import get_current_user
-from app.db.models import Document, EnhancedUploadSession, User
+from app.db.models import AuditSession, Document, User
 from app.db.session import get_db
 from app.services.storage import UploadRejected, save_upload
 
@@ -41,14 +41,17 @@ async def upload_documents_enhanced(
         raise HTTPException(status_code=400, detail="At least one Excel file required")
 
     session_id = str(uuid.uuid4())
-    upload_session = EnhancedUploadSession(
-        session_id=session_id,
-        user_id=current_user.user_id,
-        total_files=len(files)
+    upload_session = AuditSession(
+        id=session_id,
+        user_id=current_user.id,
+        kind="validation",
+        status="uploaded",
     )
     db.add(upload_session)
 
     uploaded_documents: List[Dict[str, Any]] = []
+    pdf_document_id: str | None = None
+    excel_document_ids: List[str] = []
     total_size = 0
 
     try:
@@ -56,46 +59,45 @@ async def upload_documents_enhanced(
             file_id = str(uuid.uuid4())
 
             # Chunked async write with magic-byte and size validation
-            file_path, file_size = await save_upload(file, session_id, file_id)
+            stored_path, file_size = await save_upload(file, session_id, file_id)
             total_size += file_size
 
-            # Persist document metadata
+            document_kind = "pdf" if file.content_type == "application/pdf" else "excel"
+
+            # Persist document metadata (stored_path is relative to UPLOAD_DIR)
             document = Document(
-                file_id=file_id,
-                filename=file.filename,
-                file_path=file_path,
-                content_type=file.content_type,
-                file_size=file_size,
-                document_type="pdf" if file.content_type == "application/pdf" else "excel",
+                id=file_id,
                 session_id=session_id,
-                user_id=current_user.user_id,
-                processing_status="uploaded"
+                kind=document_kind,
+                original_filename=file.filename,
+                stored_path=stored_path,
+                size_bytes=file_size,
+                content_type=file.content_type,
             )
             db.add(document)
 
             uploaded_documents.append({
-                "id": document.file_id,
-                "filename": document.filename,
+                "id": file_id,
+                "filename": file.filename,
                 "file_size": file_size,
-                "content_type": document.content_type,
-                "document_type": document.document_type,
-                "processing_status": document.processing_status
+                "content_type": file.content_type,
+                "document_type": document_kind,
+                "processing_status": "uploaded"
             })
 
-            # Update session pointers
-            if document.document_type == "pdf":
-                upload_session.pdf_document_id = file_id
+            if document_kind == "pdf":
+                pdf_document_id = file_id
             else:
-                excel_ids = upload_session.excel_document_ids or []
-                excel_ids.append(file_id)
-                upload_session.excel_document_ids = excel_ids
+                excel_document_ids.append(file_id)
     except UploadRejected as e:
         # Discard the partially-written session directory
         shutil.rmtree(get_settings().UPLOAD_DIR / session_id, ignore_errors=True)
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 
-    upload_session.total_size = total_size
-    upload_session.status = "completed"
+    upload_session.result = {
+        "documents": {"pdf": pdf_document_id, "excel": excel_document_ids},
+        "totals": {"files": len(files), "size": total_size},
+    }
     db.commit()
 
     logger.info("upload_completed", session_id=session_id, file_count=len(uploaded_documents))

@@ -23,15 +23,15 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
     logger.debug("login_attempt", username=request.username)
 
     user = db.query(User).filter(User.username == request.username).first()
-    if not user or not verify_password(request.password, user.hashed_password):
+    if not user or not user.is_active or not verify_password(request.password, user.password_hash):
         logger.warning("login_failed", username=request.username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    user.last_login = datetime.now(timezone.utc)
+    user.last_login_at = datetime.now(timezone.utc)
     db.commit()
 
     access_token = create_access_token(
-        data={"sub": user.user_id, "username": user.username, "role": user.role}
+        data={"sub": user.id, "username": user.username, "role": user.role}
     )
 
     logger.debug("login_success", username=request.username)
@@ -40,9 +40,9 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
         access_token=access_token,
         token_type="bearer",
         user={
-            "user_id": user.user_id,
+            "user_id": user.id,
             "username": user.username,
-            "email": user.email,
+            "email": None,  # users table has no email since Phase 2 (frontend never reads it)
             "role": user.role
         }
     )
@@ -58,4 +58,4 @@ async def validate_token(credentials: HTTPAuthorizationCredentials = Depends(sec
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    return {"username": user.username, "email": user.email, "role": user.role}
+    return {"username": user.username, "email": None, "role": user.role}
