@@ -1,3 +1,13 @@
+# Env shared by every process that runs the backend codebase (API + worker)
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-veritas}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas}
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  UPLOAD_DIR: /data/uploads
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+  # Same-origin through nginx — CORS middleware stays disabled
+  CORS_ORIGINS: ""
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -19,15 +29,9 @@ services:
   backend:
     build: ./backend
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-veritas}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas}
-      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      <<: *backend-env
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?set ADMIN_INITIAL_PASSWORD in .env}
-      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      UPLOAD_DIR: /data/uploads
-      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
-      # Same-origin through nginx — CORS middleware stays disabled
-      CORS_ORIGINS: ""
     volumes:
       - uploads:/data/uploads
     ports:
@@ -42,6 +46,22 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  worker:
+    build: ./backend
+    # Bypass the API entrypoint (migrate + seed + uvicorn) — the backend
+    # entrypoint owns migrations; the worker only consumes the jobs table.
+    entrypoint: []
+    command: ["python", "-m", "app.worker"]
+    environment: *backend-env
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
   frontend:
     build: ./frontend
