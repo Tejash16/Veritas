@@ -8,13 +8,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.routers import audit, auth, excel, files, meta, processing, uploads, validation
+from app.routers import admin, audit, auth, excel, files, meta, processing, uploads, validation
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Schema is owned by Alembic (run in the entrypoint before the workers
-    # fork), demo seeding by app/db/seed.py — the lifespan never touches the DB.
+    # Schema is owned by Alembic (run in the entrypoint before the workers fork),
+    # admin seeding by app/scripts/seed_admin.py — the lifespan never touches the DB.
     settings = get_settings()
     configure_logging(settings.DEBUG)
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
@@ -44,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(meta.router)
     app.include_router(excel.router, prefix="/api/excel", tags=["excel"])
     app.include_router(auth.router, tags=["auth"])
+    app.include_router(admin.router)
     app.include_router(uploads.router, tags=["uploads"])
     app.include_router(processing.router, tags=["processing"])
     app.include_router(validation.router, tags=["validation"])

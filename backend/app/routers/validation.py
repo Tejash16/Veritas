@@ -10,7 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.core.security import get_current_active_user
 from app.core.tasks import spawn
 from app.db.models import AuditSession, Document, User, merge_result, uuid_or_none
 from app.db.session import SessionLocal, get_db
@@ -73,7 +73,7 @@ async def generate_document_preview(pdf_path: str) -> Dict[str, Any]:
 @router.get("/api/validation/data/{session_id}")
 async def get_validation_data(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Get comprehensive validation data for direct value validation"""
@@ -285,7 +285,7 @@ async def process_audit_in_background(audit_session_id: str, pdf_values: list, e
 @router.post("/api/validation/start-direct-audit/{session_id}")
 async def start_direct_audit(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Start direct comprehensive audit of ALL PDF vs ALL Excel values - Returns immediately"""

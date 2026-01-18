@@ -16,7 +16,13 @@ class Settings(BaseSettings):
     # Security — SECRET_KEY is required: the app refuses to start without it
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # Initial admin seeding (app/scripts/seed_admin.py, run from the entrypoint).
+    # Both unset → seeding is skipped with a warning.
+    ADMIN_USERNAME: str | None = None
+    ADMIN_INITIAL_PASSWORD: str | None = None
 
     # Database — required, no default: the app refuses to start without it
     # (Postgres-only since Phase 2; SQLite support is gone)

@@ -12,6 +12,8 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Identity,
+    Index,
     String,
     Text,
     Uuid,
@@ -58,7 +60,7 @@ def merge_result(session: "AuditSession", patch: dict) -> None:
 
 
 class User(Base):
-    """Application user. Interim demo users are seeded by app/db/seed.py."""
+    """Application user. The initial admin is seeded by app/scripts/seed_admin.py."""
 
     __tablename__ = "users"
 
@@ -72,6 +74,47 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("role IN ('admin','auditor')", name="ck_users_role"),)
+
+
+class RefreshToken(Base):
+    """Opaque refresh token, stored as a sha256 hexdigest — never the raw token.
+
+    Rotation: consuming a token sets revoked_at and issues a new row; a revoked
+    or expired token is rejected. Logout / password change / deactivation revoke
+    all of a user's outstanding tokens.
+    """
+
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LoginAttempt(Base):
+    """One row per login attempt (success or failure), for DB-backed rate limiting.
+
+    username is recorded as attempted, even when no such user exists. Old rows
+    are pruned opportunistically from the login endpoint.
+    """
+
+    __tablename__ = "login_attempts"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64))
+    ip: Mapped[str] = mapped_column(String(45))  # IPv6 max textual length
+    success: Mapped[bool] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_login_attempts_username_created_at", "username", "created_at"),
+        Index("ix_login_attempts_ip_created_at", "ip", "created_at"),
+    )
 
 
 class AuditSession(Base):

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import get_current_user
+from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User
 from app.db.session import get_db
 from app.services.storage import UploadRejected, save_upload
@@ -22,7 +22,7 @@ router = APIRouter()
 @router.post("/api/upload/documents")
 async def upload_documents_enhanced(
     files: List[UploadFile] = File(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Upload documents into a per-session directory under UPLOAD_DIR."""

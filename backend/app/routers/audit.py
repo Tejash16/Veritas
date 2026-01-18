@@ -4,7 +4,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
 
@@ -33,7 +33,7 @@ def _get_owned_audit_session(audit_session_id: str, current_user: User, db: Sess
 @router.get("/api/audit/status/{audit_session_id}")
 async def get_audit_status(
     audit_session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Get current status of audit processing (for polling)"""
@@ -57,7 +57,7 @@ async def get_audit_status(
 @router.get("/api/audit/results/{audit_session_id}")
 async def get_direct_audit_results(
     audit_session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Get comprehensive direct audit results"""

@@ -6,7 +6,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.core.security import get_current_active_user
 from app.core.tasks import spawn
 from app.db.models import AuditSession, Document, User, merge_result, uuid_or_none
 from app.db.session import SessionLocal, get_db
@@ -197,7 +197,7 @@ async def process_comprehensive_in_background(session_id: str):
 @router.post("/api/process/comprehensive/{session_id}")
 async def process_documents_comprehensive(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """COMPREHENSIVE document processing with no artificial limits - Returns immediately and processes in background"""
@@ -261,7 +261,7 @@ async def process_documents_comprehensive(
 @router.get("/api/process/status/{session_id}")
 async def get_processing_status(
     session_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """Get current status of document processing (for polling)"""

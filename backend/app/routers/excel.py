@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from openpyxl import load_workbook
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
 from app.schemas.excel import MetaResponse, PageResponse, SheetMeta
@@ -45,7 +45,7 @@ def _get_owned_excel_document(file_id: str, current_user: User, db: Session) -> 
 @router.get("/meta", response_model=MetaResponse)
 def excel_meta(
     file_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -82,7 +82,7 @@ def excel_page(
     r1: int = Query(..., ge=1, description="End row (1-based, inclusive)"),
     c0: int = Query(..., ge=1, description="Start column (1-based)"),
     c1: int = Query(..., ge=1, description="End column (1-based, inclusive)"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
