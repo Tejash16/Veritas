@@ -47,8 +47,8 @@ class EnhancedGeminiService:
         """
         logger.info(f"Starting enhanced PDF extraction: {pdf_path}")
 
+        pdf_service = PdfAnalysisService()
         try:
-            pdf_service = PdfAnalysisService()
             result = await pdf_service.extract_comprehensive_pdf_data(
                 pdf_path,
                 db_session=db_session,
@@ -60,42 +60,57 @@ class EnhancedGeminiService:
         except Exception as e:
             logger.error(f"PDF extraction failed: {e}")
             raise
+        finally:
+            # PdfAnalysisService creates a ThreadPoolExecutor per instance and
+            # never shuts it down — fatal thread leak in the long-lived worker.
+            pdf_service.executor.shutdown(wait=True)
 
     async def analyze_excel_comprehensive(
         self,
         excel_path: str,
         db_session=None,
-        session_id: str = None
+        session_id: str = None,
+        faiss_dir: str = None
     ) -> Dict[str, Any]:
         """
         Enhanced Excel analysis with better structure detection
-        Updates processing status in database if db_session and session_id are provided
+        Updates processing status in database if session_id is provided
+        (db_session is accepted for signature compat but no longer used: the
+        callback runs in a worker thread, so it opens its own short session)
         """
         logger.info(f"Starting enhanced Excel analysis: {excel_path}")
 
         try:
-            # Create progress callback if db session provided
+            # Create progress callback if session id provided
             progress_callback = None
-            if db_session and session_id:
+            if session_id:
                 def progress_callback(phase: str, current: int, total: int, message: str):
-                    """Callback to update Excel extraction progress"""
+                    """Callback to update Excel extraction progress (own session per write)"""
                     try:
                         from app.db.models import AuditSession, merge_result
-                        session = db_session.query(AuditSession).filter(
-                            AuditSession.id == session_id
-                        ).first()
-                        if session:
-                            merge_result(session, {"progress": {
-                                "excel_embeddings_created": current,
-                                "total_excel_cells": total,
-                                "message": message,
-                            }})
-                            db_session.commit()
+                        from app.db.session import SessionLocal
+                        db = SessionLocal()
+                        try:
+                            session = db.query(AuditSession).filter(
+                                AuditSession.id == session_id
+                            ).first()
+                            if session:
+                                merge_result(session, {"progress": {
+                                    "excel_embeddings_created": current,
+                                    "total_excel_cells": total,
+                                    "message": message,
+                                }})
+                                db.commit()
+                        finally:
+                            db.close()
                     except Exception as e:
                         logger.error(f"Failed to update Excel progress: {e}")
 
             ea = ExcelAuditSystem()
-            result = ea.analyse_excel_comprehensive(excel_path, progress_callback)
+            # CPU-bound (workbook parse + embeddings) — keep it off the event loop
+            result = await asyncio.to_thread(
+                ea.analyse_excel_comprehensive, excel_path, progress_callback, faiss_dir
+            )
 
             self.vector_db_path = result.faiss_index_path
             analysed_values = result.analysedValues
@@ -115,14 +130,19 @@ class EnhancedGeminiService:
             logger.error(f"Excel extraction failed: {e}")
             raise
 
-    async def run_direct_comprehensive_audit(self, pdf_json_data: dict, batch_size: int = 10, db_session=None, audit_session_id=None):
+    async def run_direct_comprehensive_audit(self, pdf_json_data: dict, batch_size: int = 10, db_session=None, audit_session_id=None, faiss_dir: str = None):
         """Process PDF values against FAISS vector database and send to LLM for final validation"""
         pdf_values = pdf_json_data
-        faiss_index_path = 'faiss_db/faiss_index.index'
+        if faiss_dir:
+            faiss_index_path = f"{faiss_dir}/faiss_index.index"
+            context_json_path = f"{faiss_dir}/contexts.json"
+        else:
+            faiss_index_path = 'faiss_db/faiss_index.index'
+            context_json_path = self.context_json_path
         logger.info(f"Processing {len(pdf_values)} PDF values against vector database")
 
         # Load FAISS index and contexts
-        if not self.load_vector_database(faiss_index_path, context_json_path=self.context_json_path):
+        if not self.load_vector_database(faiss_index_path, context_json_path=context_json_path):
             return {"error": "Failed to load vector database"}
 
         all_results = []

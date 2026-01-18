@@ -87,3 +87,33 @@ def resolve_document_path(document) -> Path:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="File not found on disk")
     return path
+
+
+def find_document_path(document) -> Path | None:
+    """Worker-safe variant of resolve_document_path: None instead of HTTPException."""
+    path = get_settings().UPLOAD_DIR / document.stored_path
+    return path if path.is_file() else None
+
+
+def session_dir(session_id: str) -> Path:
+    """Root directory for one session's files (uploads, previews, faiss)."""
+    return get_settings().UPLOAD_DIR / session_id
+
+
+def preview_dir(session_id: str) -> Path:
+    """Where the processing job writes PDF page previews as PNGs."""
+    return session_dir(session_id) / "previews"
+
+
+def preview_page_path(session_id: str, page: int) -> Path:
+    """Path of one rendered preview page (1-based)."""
+    return preview_dir(session_id) / f"page_{page}.png"
+
+
+def faiss_dir(session_id: str) -> Path:
+    """Per-session FAISS index/context directory (interim until Phase 5 pgvector).
+
+    Lives on the uploads volume so a direct_audit job requeued after a worker
+    restart still finds the index its parent processing job wrote.
+    """
+    return session_dir(session_id) / "faiss"

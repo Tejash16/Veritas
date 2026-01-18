@@ -36,20 +36,16 @@ async def get_audit_status(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    """Get current status of audit processing (for polling)"""
+    """Slim audit status for polling: {status, progress, error} only.
+
+    Full results are served by GET /api/audit/results/{audit_session_id}.
+    """
     audit_session = _get_owned_audit_session(audit_session_id, current_user, db)
 
-    result = audit_session.result or {}
-    progress = result.get("progress", {})
-
     return {
-        "audit_session_id": audit_session.id,
         "status": audit_session.status,
-        "current_batch": progress.get("current_batch", 0),
-        "total_batches": progress.get("total_batches", 0),
-        "processing_message": progress.get("message"),
-        "audit_results": result.get("audit_results") if audit_session.status == "completed" else None,
-        "completion_date": progress.get("completed_at")
+        "progress": (audit_session.result or {}).get("progress", {}),
+        "error": audit_session.error,
     }
 
 

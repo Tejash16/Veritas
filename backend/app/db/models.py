@@ -157,6 +157,42 @@ class AuditSession(Base):
     )
 
 
+class Job(Base):
+    """One background job, claimed by a worker via FOR UPDATE SKIP LOCKED.
+
+    type: 'process_comprehensive' | 'direct_audit'
+    status: 'queued' | 'running' | 'succeeded' | 'failed'
+    session_id: the audit_sessions row the handler operates on (the validation
+        session for process_comprehensive, the direct_audit session for
+        direct_audit). All handler inputs live on that row, so payload stays {}.
+    attempts increments on claim; the reaper requeues running jobs with a stale
+    heartbeat while attempts < max_attempts, else fails them (and the session).
+    """
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=_new_uuid)
+    session_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("audit_sessions.id", ondelete="CASCADE"), index=True
+    )
+    type: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(default=2, server_default="2")
+    locked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("ix_jobs_status_run_after", "status", "run_after"),)
+
+
 class Document(Base):
     """Uploaded file metadata. stored_path is relative to settings.UPLOAD_DIR."""
 

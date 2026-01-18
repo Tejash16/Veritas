@@ -154,7 +154,8 @@ class ExcelAuditSystem:
     def analyse_excel_comprehensive(
         self,
         excel_file_path: str,
-        progress_callback=None
+        progress_callback=None,
+        faiss_dir: str = None
     ) -> AnalysisResult:
         """
         Main entry point for comprehensive Excel analysis
@@ -162,8 +163,12 @@ class ExcelAuditSystem:
         Args:
             excel_file_path: Path to Excel file
             progress_callback: Optional callback(phase, current, total, message) for progress updates
+            faiss_dir: Directory for the FAISS index + contexts JSON. Per-session
+                (UPLOAD_DIR/{sid}/faiss) in the worker; legacy shared "faiss_db"
+                when omitted.
         """
         logger.info(f"Starting comprehensive analysis of: {excel_file_path}")
+        self._faiss_dir = faiss_dir or "faiss_db"
 
         try:
             self.context_database.clear()
@@ -208,7 +213,7 @@ class ExcelAuditSystem:
             if progress_callback:
                 progress_callback("processing_sheets", 0, total_sheets, "Processing Excel sheets...")
 
-            with ProcessPoolExecutor() as executor:
+            with ProcessPoolExecutor(max_workers=2) as executor:
                 futures = {
                     executor.submit(
                         ExcelAuditSystem.process_sheet,
@@ -267,7 +272,7 @@ class ExcelAuditSystem:
                 faiss_index = None
 
             # Save contexts JSON
-            context_json_path = "faiss_db/contexts.json"
+            context_json_path = os.path.join(self._faiss_dir, "contexts.json")
             os.makedirs(os.path.dirname(context_json_path), exist_ok=True)
             with open(context_json_path, "w", encoding="utf-8") as f:
                 json.dump([c.__dict__ for c in self.context_database], f, ensure_ascii=False, indent=4, default=str)
@@ -275,7 +280,7 @@ class ExcelAuditSystem:
 
             return AnalysisResult(
                 faiss_index=faiss_index,
-                faiss_index_path="faiss_db/faiss_index.index",
+                faiss_index_path=os.path.join(self._faiss_dir, "faiss_index.index"),
                 analysedValues=len(self.context_database)
             )
 
@@ -728,7 +733,7 @@ class ExcelAuditSystem:
         faiss_index.add(embedding_matrix)
 
         logger.info(f"FAISS index built with {faiss_index.ntotal} vectors")
-        save_path = "faiss_db/faiss_index.index"
+        save_path = os.path.join(getattr(self, "_faiss_dir", "faiss_db"), "faiss_index.index")
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         
         faiss.write_index(faiss_index, save_path)

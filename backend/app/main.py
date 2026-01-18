@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.routers import admin, audit, auth, excel, files, meta, processing, uploads, validation
+from app.routers import admin, audit, auth, excel, files, meta, processing, sessions, uploads, validation
 
 
 @asynccontextmanager
@@ -50,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(validation.router, tags=["validation"])
     app.include_router(audit.router, tags=["audit"])
     app.include_router(files.router, tags=["files"])
+    app.include_router(sessions.router, tags=["sessions"])
 
     return app
 
