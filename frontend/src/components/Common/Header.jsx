@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, User, Upload } from 'lucide-react';
+import { LogOut, User, Upload, Users } from 'lucide-react';
 
 const Header = ({ user, onLogout }) => {
   const navigate = useNavigate();
@@ -8,6 +8,7 @@ const Header = ({ user, onLogout }) => {
 
   const navigationItems = [
     { path: '/upload', label: 'Upload', icon: Upload },
+    ...(user?.role === 'admin' ? [{ path: '/admin/users', label: 'Users', icon: Users }] : []),
   ];
 
   return (
@@ -69,6 +70,9 @@ const Header = ({ user, onLogout }) => {
                   <div className="hidden sm:flex flex-col">
                     <span className="text-sm font-semibold text-gray-900 leading-tight">
                       {user.username.substring(0, 10)}
+                    </span>
+                    <span className="text-xs text-gray-500 leading-tight capitalize">
+                      {user.role}
                     </span>
                   </div>
                 </div>

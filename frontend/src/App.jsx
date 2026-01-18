@@ -8,6 +8,8 @@ import ErrorBoundary from './components/Common/ErrorBoundary.jsx';
 import LoadingSpinner from './components/Common/LoadingSpinner.jsx';
 import InteractiveValidation from './components/Validation/InteractiveValidation.jsx';
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
+import ChangePasswordPage from './components/Auth/ChangePasswordPage.jsx';
+import AdminUsersPage from './components/Admin/AdminUsersPage.jsx';
 import { authService } from './services/auth';
 import LoginForm from './components/Common/LoginForm.jsx';
 import './App.css';
@@ -26,20 +28,20 @@ function App() {
     try {
       const token = localStorage.getItem('veritas_token');
       if (token) {
-        const userData = await authService.validateToken(token);
+        // Returns { user_id, username, role, must_change_password }
+        const userData = await authService.validateToken();
         setUser(userData);
         setIsAuthenticated(true);
       }
     } catch (error) {
-      const msg = String(error.message || '').toLowerCase();
-      if (error.status === 401 && (msg.includes('expired') || msg.includes('invalid'))) {
+      if (error.status === 401) {
         localStorage.removeItem('veritas_token');
+        localStorage.removeItem('veritas_refresh_token');
         setIsAuthenticated(false);
         setUser(null);
-      } else {
-        // Keep the user signed in; maybe show a toast and retry later
-        // toast.error('Temporary auth check issue. Retrying soon...');
       }
+      // Other errors (network, 5xx): keep the stored token and stay logged out
+      // for this load; the next successful validate signs the user back in.
     } finally {
       setLoading(false);
     }
@@ -49,11 +51,17 @@ function App() {
     try {
       setLoading(true);
       setLoginError(null);
-      const { token, user: userData } = await authService.login(credentials);
+      const { token, refreshToken, mustChangePassword, user: userData } =
+        await authService.login(credentials);
       localStorage.setItem('veritas_token', token);
-      setUser(userData);
+      localStorage.setItem('veritas_refresh_token', refreshToken);
+      setUser({ ...userData, must_change_password: mustChangePassword });
       setIsAuthenticated(true);
-      toast.success(`Welcome back, ${userData.username}!`);
+      if (mustChangePassword) {
+        toast(`Welcome, ${userData.username} — please set a new password.`);
+      } else {
+        toast.success(`Welcome back, ${userData.username}!`);
+      }
     } catch (error) {
       const errorMessage = error.message || 'Login failed. Please try again.';
       setLoginError(errorMessage);
@@ -64,10 +72,18 @@ function App() {
   };
 
   const handleLogout = () => {
+    authService.logout(localStorage.getItem('veritas_refresh_token')); // fire-and-forget
     localStorage.removeItem('veritas_token');
+    localStorage.removeItem('veritas_refresh_token');
     setUser(null);
     setIsAuthenticated(false);
     toast.success('Logged out successfully');
+  };
+
+  const handlePasswordChanged = (tokenPair) => {
+    localStorage.setItem('veritas_token', tokenPair.access_token);
+    localStorage.setItem('veritas_refresh_token', tokenPair.refresh_token);
+    setUser((current) => ({ ...current, must_change_password: false }));
   };
 
   if (loading) {
@@ -156,14 +172,32 @@ function App() {
           <Header user={user} onLogout={handleLogout} />
 
           <main className="max-w-full mx-auto py-6 sm:px-6 lg:px-8">
-            <Routes>
-              <Route path="/" element={<Navigate to="/upload" replace />} />
-              {/* Enhanced Routes */}
-              <Route path="/upload" element={<EnhancedFileUpload />} />
-              <Route path="/validation/:sessionId" element={<InteractiveValidation />} />
-              <Route path="/audit/:sessionId" element={<AuditDashboard />} />
-              <Route path="*" element={<Navigate to="/upload" replace />} />
-            </Routes>
+            {user?.must_change_password ? (
+              // Forced password change: the only reachable route until it's done
+              <Routes>
+                <Route
+                  path="/change-password"
+                  element={<ChangePasswordPage onSuccess={handlePasswordChanged} forced />}
+                />
+                <Route path="*" element={<Navigate to="/change-password" replace />} />
+              </Routes>
+            ) : (
+              <Routes>
+                <Route path="/" element={<Navigate to="/upload" replace />} />
+                <Route path="/upload" element={<EnhancedFileUpload />} />
+                <Route path="/validation/:sessionId" element={<InteractiveValidation />} />
+                <Route path="/audit/:sessionId" element={<AuditDashboard />} />
+                <Route
+                  path="/change-password"
+                  element={<ChangePasswordPage onSuccess={handlePasswordChanged} />}
+                />
+                <Route
+                  path="/admin/users"
+                  element={user?.role === 'admin' ? <AdminUsersPage /> : <Navigate to="/upload" replace />}
+                />
+                <Route path="*" element={<Navigate to="/upload" replace />} />
+              </Routes>
+            )}
           </main>
 
           <Toaster

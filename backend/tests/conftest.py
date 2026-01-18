@@ -68,9 +68,27 @@ def _recreate_test_database() -> None:
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     command.upgrade(cfg, "head")
 
-    from app.db.seed import seed_demo_users
+    _seed_test_users()
 
-    seed_demo_users()
+
+def _seed_test_users() -> None:
+    """Seed the two accounts the fixtures log in as (demo seeding is gone in Phase 3)."""
+    from app.core.security import hash_password
+    from app.db.models import User
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        for username, password, role in (("demo", "demo123", "auditor"), ("admin", "admin123", "admin")):
+            db.add(User(
+                username=username,
+                password_hash=hash_password(password),
+                role=role,
+                must_change_password=False,
+            ))
+        db.commit()
+    finally:
+        db.close()
 
 
 _recreate_test_database()

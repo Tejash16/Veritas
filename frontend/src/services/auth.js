@@ -2,24 +2,35 @@ import { apiService } from './api';
 
 class AuthService {
   async login(credentials) {
+    // Errors propagate unmodified so callers can read error.status/data
+    // (rebuilding new Error(error.message) here used to drop them).
+    const response = await apiService.login(credentials);
+    return {
+      token: response.access_token,
+      refreshToken: response.refresh_token,
+      mustChangePassword: response.must_change_password,
+      user: response.user,
+    };
+  }
+
+  async validateToken() {
+    // Returns { user_id, username, role, must_change_password }
+    return apiService.validateToken();
+  }
+
+  async logout(refreshToken) {
+    // Local logout must always succeed — server-side revocation is best-effort
+    if (!refreshToken) return;
     try {
-      const response = await apiService.login(credentials);
-      return {
-        token: response.access_token,
-        user: response.user
-      };
+      await apiService.logout(refreshToken);
     } catch (error) {
-      throw new Error(error.message || 'Login failed');
+      console.error('Logout request failed:', error);
     }
   }
 
-  async validateToken(token) {
-    try {
-      const response = await apiService.validateToken();
-      return response;
-    } catch (error) {
-      throw new Error('Token validation failed');
-    }
+  async changePassword(currentPassword, newPassword) {
+    // Returns { access_token, refresh_token, token_type, must_change_password }
+    return apiService.changePassword({ currentPassword, newPassword });
   }
 }
 

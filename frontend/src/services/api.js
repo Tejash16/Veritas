@@ -4,6 +4,23 @@ import axios from 'axios';
 // local dev. VITE_API_BASE_URL (baked at build time) overrides for edge cases.
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
+const ACCESS_TOKEN_KEY = 'veritas_token';
+const REFRESH_TOKEN_KEY = 'veritas_refresh_token';
+
+// Single-flight refresh: the first 401 starts the refresh, concurrent 401s
+// await the same promise instead of firing their own.
+let refreshPromise = null;
+
+async function rawRefresh() {
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  // Bare axios (not the instance): avoids interceptor recursion and unwrap
+  const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {
+    refresh_token: refreshToken,
+  });
+  localStorage.setItem(ACCESS_TOKEN_KEY, response.data.access_token);
+  localStorage.setItem(REFRESH_TOKEN_KEY, response.data.refresh_token);
+}
+
 class EnhancedApiService {
   constructor() {
     this.client = axios.create({
@@ -13,7 +30,7 @@ class EnhancedApiService {
     // Request interceptor
     this.client.interceptors.request.use(
       (config) => {
-        const token = localStorage.getItem('veritas_token');
+        const token = localStorage.getItem(ACCESS_TOKEN_KEY);
         if (token) {
           config.headers.Authorization = `Bearer ${token}`;
         }
@@ -37,11 +54,40 @@ class EnhancedApiService {
         // Always return the actual payload
         return response.data;
       },
-      (error) => {
+      async (error) => {
         // Network / CORS / aborted requests won't have response
         const { response, config } = error || {};
         const status = response?.status;
         const data = response?.data;
+
+        // 401 → try one token refresh, then retry the original request once.
+        // Auth endpoints themselves are excluded: a 401 there is a real failure.
+        const isAuthUrl = ['/auth/login', '/auth/refresh', '/auth/logout'].some(
+          (path) => config?.url?.includes(path)
+        );
+        if (
+          status === 401 &&
+          config &&
+          !config._retry &&
+          !isAuthUrl &&
+          localStorage.getItem(REFRESH_TOKEN_KEY)
+        ) {
+          try {
+            refreshPromise = refreshPromise || rawRefresh().finally(() => {
+              refreshPromise = null;
+            });
+            await refreshPromise;
+            config._retry = true;
+            // Request interceptor re-reads the new token from localStorage;
+            // the retried response flows through the unwrap arm as usual.
+            return this.client(config);
+          } catch {
+            // Refresh failed — session is over: clear storage, back to login
+            localStorage.removeItem(ACCESS_TOKEN_KEY);
+            localStorage.removeItem(REFRESH_TOKEN_KEY);
+            window.location.replace('/');
+          }
+        }
 
         // Prefer backend-provided detail/message; fall back to generic error
         const message =
@@ -74,7 +120,41 @@ class EnhancedApiService {
     const response = await this.client.get('/auth/validate');
     return response;
   }
- 
+
+  async logout(refreshToken) {
+    const response = await this.client.post('/auth/logout', { refresh_token: refreshToken });
+    return response;
+  }
+
+  async changePassword({ currentPassword, newPassword }) {
+    const response = await this.client.post('/auth/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+    return response;
+  }
+
+  // Admin user management
+  async getUsers() {
+    const response = await this.client.get('/admin/users');
+    return response;
+  }
+
+  async createUser({ username, password, role }) {
+    const response = await this.client.post('/admin/users', { username, password, role });
+    return response;
+  }
+
+  async updateUser(userId, patch) {
+    const response = await this.client.patch(`/admin/users/${userId}`, patch);
+    return response;
+  }
+
+  async resetUserPassword(userId) {
+    const response = await this.client.post(`/admin/users/${userId}/reset-password`);
+    return response;
+  }
+
   // Enhanced document operations
   async uploadDocuments(formData) {
     const response = await this.client.post('/upload/documents', formData, {
