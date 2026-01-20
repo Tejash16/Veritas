@@ -10,6 +10,11 @@ import toast from 'react-hot-toast';
 import { apiService } from '../../services/api';
 import LoadingSpinner from '../Common/LoadingSpinner';
 
+// Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
+const AUDIT_POLL_INTERVAL_MS = 10000;
+const AUDIT_POLL_DEADLINE_MS = 10 * 60 * 1000;
+const MAX_CONSECUTIVE_ERRORS = 5;
+
 const ComprehensiveValidation = () => {
   const { sessionId } = useParams();
   const navigate = useNavigate();
@@ -24,7 +29,14 @@ const ComprehensiveValidation = () => {
   // Polling state
   const [auditSessionId, setAuditSessionId] = useState(null);
   const [auditStatus, setAuditStatus] = useState(null);
+  const [auditError, setAuditError] = useState(null);
   const pollingIntervalRef = useRef(null);
+  const auditPollStartRef = useRef(null);
+  const auditErrorsRef = useRef(0);
+
+  // Preview pages: fetched as blobs (authed), cached as object URLs per page
+  const pageUrlCacheRef = useRef(new Map()); // page number (1-based) -> object URL
+  const pageImageRef = useRef(null); // decoded Image for the current page
 
   // UI state
   const [currentPage, setCurrentPage] = useState(0);
@@ -73,19 +85,56 @@ const ComprehensiveValidation = () => {
     loadValidationData();
   }, [sessionId]);
 
+  // Load the current preview page (blob → object URL → Image), then draw.
+  // Decoupled from hover/zoom so pointer moves never refetch or re-decode.
   useEffect(() => {
-    if (validationData && canvasRef.current && overlayCanvasRef.current) {
-      drawDocumentPage();
-      drawValueOverlays();
-    }
-  }, [validationData, currentPage, zoom, selectedValueId, hoveredValueId, showBoundingBoxes, validationMode]);
+    const totalPages = validationData?.document_preview?.total_pages || 0;
+    const pageNumber = currentPage + 1;
+    if (!totalPages || pageNumber > totalPages) return;
 
-  // Cleanup polling on unmount
+    let cancelled = false;
+
+    const loadPage = async () => {
+      try {
+        let url = pageUrlCacheRef.current.get(pageNumber);
+        if (!url) {
+          const blob = await apiService.getPreviewPage(sessionId, pageNumber);
+          if (cancelled) return;
+          url = URL.createObjectURL(blob);
+          pageUrlCacheRef.current.set(pageNumber, url);
+        }
+        const img = new Image();
+        img.onload = () => {
+          if (cancelled) return;
+          pageImageRef.current = img;
+          drawDocumentPage();
+          drawValueOverlays();
+        };
+        img.src = url;
+      } catch (error) {
+        console.error('Failed to load preview page:', error);
+      }
+    };
+
+    loadPage();
+    return () => { cancelled = true; };
+  }, [validationData, currentPage, sessionId]);
+
+  // Redraw (no refetch) when zoom/selection/hover/mode change
   useEffect(() => {
+    drawDocumentPage();
+    drawValueOverlays();
+  }, [zoom, selectedValueId, hoveredValueId, showBoundingBoxes, validationMode]);
+
+  // Cleanup polling + object URLs on unmount
+  useEffect(() => {
+    const cache = pageUrlCacheRef.current;
     return () => {
       if (pollingIntervalRef.current) {
         clearInterval(pollingIntervalRef.current);
       }
+      cache.forEach((url) => URL.revokeObjectURL(url));
+      cache.clear();
     };
   }, []);
 
@@ -173,27 +222,21 @@ const ComprehensiveValidation = () => {
     }
   };
 
+  // Draw the already-loaded page image (pageImageRef) onto the main canvas
   const drawDocumentPage = () => {
     const canvas = canvasRef.current;
+    const img = pageImageRef.current;
+    if (!canvas || !img) return;
+
     const ctx = canvas.getContext('2d');
+    const scaledWidth = img.width * zoom;
+    const scaledHeight = img.height * zoom;
 
-    if (!validationData?.document_preview?.pages?.[currentPage]) return;
+    canvas.width = scaledWidth;
+    canvas.height = scaledHeight;
 
-    const pageData = validationData.document_preview.pages[currentPage];
-    const img = new Image();
-
-    img.onload = () => {
-      const scaledWidth = img.width * zoom;
-      const scaledHeight = img.height * zoom;
-
-      canvas.width = scaledWidth;
-      canvas.height = scaledHeight;
-
-      ctx.clearRect(0, 0, scaledWidth, scaledHeight);
-      ctx.drawImage(img, 0, 0, scaledWidth, scaledHeight);
-    };
-
-    img.src = `data:image/png;base64,${pageData.image_data}`;
+    ctx.clearRect(0, 0, scaledWidth, scaledHeight);
+    ctx.drawImage(img, 0, 0, scaledWidth, scaledHeight);
   };
 
   const drawValueOverlays = () => {
@@ -336,44 +379,62 @@ const ComprehensiveValidation = () => {
     setHoveredValueId(hoveredValue?.id || null);
   };
 
+  const stopAuditPolling = () => {
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current);
+      pollingIntervalRef.current = null;
+    }
+  };
+
+  // Terminal failure: stop polling, keep the overlay up in its error state
+  const failAudit = (message) => {
+    stopAuditPolling();
+    setAuditError(message);
+  };
+
+  // Status endpoint returns only {status, progress, error}; full results come
+  // from getAuditResults once the audit has completed.
   const pollAuditStatus = async (auditSessionId) => {
     try {
       const statusResponse = await apiService.getAuditStatus(auditSessionId);
+      auditErrorsRef.current = 0;
       setAuditStatus(statusResponse);
 
       // Check if audit is completed
       if (statusResponse.status === 'completed') {
-        // Clear polling interval
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
+        stopAuditPolling();
+
+        try {
+          const results = await apiService.getAuditResults(auditSessionId);
+          navigate(`/audit/${auditSessionId}`, {
+            state: {
+              auditResults: results.audit_results,
+              auditSessionId: auditSessionId,
+              sessionId: sessionId,
+              approach: 'comprehensive_direct_validation'
+            }
+          });
+          setStartingAudit(false);
+          toast.success('Audit completed successfully!');
+        } catch (error) {
+          console.error('Failed to fetch audit results:', error);
+          failAudit('Audit completed but the results could not be loaded. Please try again.');
         }
-
-        // Navigate to results
-        navigate(`/audit/${auditSessionId}`, {
-          state: {
-            auditResults: statusResponse.audit_results,
-            auditSessionId: auditSessionId,
-            sessionId: sessionId,
-            approach: 'comprehensive_direct_validation'
-          }
-        });
-
-        setStartingAudit(false);
-        toast.success('Audit completed successfully!');
       } else if (statusResponse.status === 'failed') {
-        // Clear polling interval
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
-
-        setStartingAudit(false);
-        toast.error('Audit processing failed');
+        failAudit(statusResponse.error || 'Audit processing failed');
+        toast.error(statusResponse.error || 'Audit processing failed');
+      } else if (Date.now() - auditPollStartRef.current > AUDIT_POLL_DEADLINE_MS) {
+        failAudit('Audit timed out. The server may be overloaded — please try again later.');
       }
     } catch (error) {
       console.error('Polling error:', error);
-      // Don't show toast for polling errors, just log them
+      auditErrorsRef.current += 1;
+      if (
+        auditErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
+        Date.now() - auditPollStartRef.current > AUDIT_POLL_DEADLINE_MS
+      ) {
+        failAudit('Lost connection to the server during the audit. Please try again.');
+      }
     }
   };
 
@@ -384,9 +445,11 @@ const ComprehensiveValidation = () => {
     }
 
     setStartingAudit(true);
+    setAuditStatus(null);
+    setAuditError(null);
 
     try {
-      // Start the audit
+      // Queue the audit (202 — the worker picks up the job)
       const auditResponse = await apiService.startDirectAudit(sessionId);
 
       const newAuditSessionId = auditResponse.audit_session_id;
@@ -394,10 +457,12 @@ const ComprehensiveValidation = () => {
 
       toast.success('Audit started! Processing in progress...');
 
-      // Start polling every 8 seconds
+      // Start polling, bounded by deadline + consecutive-error cap
+      auditPollStartRef.current = Date.now();
+      auditErrorsRef.current = 0;
       pollingIntervalRef.current = setInterval(() => {
         pollAuditStatus(newAuditSessionId);
-      }, 10000);
+      }, AUDIT_POLL_INTERVAL_MS);
 
       // Poll immediately once
       pollAuditStatus(newAuditSessionId);
@@ -471,33 +536,57 @@ const ComprehensiveValidation = () => {
         {startingAudit && (
           <div className="fixed inset-0 bg-gray-50/98 backdrop-blur-sm flex items-center justify-center z-50 p-4">
             <div className="bg-white border border-gray-200 rounded-lg p-12 shadow-lg flex flex-col items-center space-y-6 max-w-md w-full">
-              <LoadingSpinner size="xl" />
-              <div className="text-center space-y-3">
-                <p className="text-lg font-semibold text-gray-900">Running Validation Audit</p>
+              {auditError ? (
+                <>
+                  <div className="inline-flex items-center justify-center w-12 h-12 bg-red-100 rounded-lg">
+                    <AlertTriangle className="h-6 w-6 text-red-600" />
+                  </div>
+                  <div className="text-center space-y-3">
+                    <p className="text-lg font-semibold text-gray-900">Audit Failed</p>
+                    <p className="text-sm text-gray-700">{auditError}</p>
+                    <button
+                      onClick={() => {
+                        setStartingAudit(false);
+                        setAuditError(null);
+                        setAuditStatus(null);
+                      }}
+                      className="mt-2 px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-150"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <LoadingSpinner size="xl" />
+                  <div className="text-center space-y-3">
+                    <p className="text-lg font-semibold text-gray-900">Running Validation Audit</p>
 
-                {auditStatus && auditStatus.total_batches > 0 ? (
-                  <>
-                    <div className="w-full bg-gray-200 rounded-full h-2.5 my-4">
-                      <div
-                        className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
-                        style={{ width: `${((auditStatus.current_batch-1) / auditStatus.total_batches) * 100}%` }}
-                      ></div>
-                    </div>
-                    <p className="text-sm font-medium text-gray-700">
-                      Batch {auditStatus.current_batch} of {auditStatus.total_batches}
-                    </p>
-                    {auditStatus.processing_message && (
+                    {auditStatus?.progress?.total_batches > 0 ? (
+                      <>
+                        <div className="w-full bg-gray-200 rounded-full h-2.5 my-4">
+                          <div
+                            className="bg-blue-600 h-2.5 rounded-full transition-all duration-300"
+                            style={{ width: `${(Math.max(0, (auditStatus.progress.current_batch || 0) - 1) / auditStatus.progress.total_batches) * 100}%` }}
+                          ></div>
+                        </div>
+                        <p className="text-sm font-medium text-gray-700">
+                          Batch {auditStatus.progress.current_batch || 0} of {auditStatus.progress.total_batches}
+                        </p>
+                        {auditStatus.progress.message && (
+                          <p className="text-sm text-gray-600 leading-relaxed">
+                            {auditStatus.progress.message}
+                          </p>
+                        )}
+                      </>
+                    ) : (
                       <p className="text-sm text-gray-600 leading-relaxed">
-                        {auditStatus.processing_message}
+                        Initializing audit process. This may take a moment...
                       </p>
                     )}
-                  </>
-                ) : (
-                  <p className="text-sm text-gray-600 leading-relaxed">
-                    Initializing audit process. This may take a moment...
-                  </p>
-                )}
-              </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -773,7 +862,7 @@ const InteractiveDocumentViewer = ({
   showBoundingBoxes,
   canvasRef, overlayCanvasRef, onCanvasClick, onCanvasMouseMove
 }) => {
-  const totalPages = validationData?.document_preview?.pages?.length || 0;
+  const totalPages = validationData?.document_preview?.total_pages || 0;
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-sm flex flex-col h-[570px]">

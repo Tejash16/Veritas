@@ -224,6 +224,15 @@ class EnhancedApiService {
     const response = await this.client.get(`/audit/status/${auditSessionId}`);
     return response;
   }
+
+  // PDF preview pages (rendered server-side by the processing job).
+  // Returns a Blob — the response interceptor unwraps response.data as usual.
+  async getPreviewPage(sessionId, page) {
+    const blob = await this.client.get(`/sessions/${sessionId}/preview/${page}`, {
+      responseType: 'blob',
+    });
+    return blob;
+  }
 }
 
 // Export both names for backward compatibility

@@ -3,12 +3,17 @@ import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload, CheckCircle, X, FileText, Table, Brain,
-  ArrowRight
+  ArrowRight, AlertTriangle
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { apiService } from '../../services/api';
 import LoadingSpinner from '../Common/LoadingSpinner';
+
+// Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
+const POLL_INTERVAL_MS = 7000;
+const POLL_DEADLINE_MS = 10 * 60 * 1000;
+const MAX_CONSECUTIVE_ERRORS = 5;
 
 const EnhancedFileUpload = () => {
   const navigate = useNavigate();
@@ -24,7 +29,10 @@ const EnhancedFileUpload = () => {
 
   // Processing status state
   const [processingStatus, setProcessingStatus] = useState(null);
+  const [processingError, setProcessingError] = useState(null);
   const pollingIntervalRef = useRef(null);
+  const pollStartRef = useRef(null);
+  const consecutiveErrorsRef = useRef(0);
 
   // Compute presence from staged files
   const hasPDF = !!staged.pdf;
@@ -87,34 +95,49 @@ const EnhancedFileUpload = () => {
     }
   };
 
-  // Polling function to check processing status
+  const stopPolling = useCallback(() => {
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current);
+      pollingIntervalRef.current = null;
+    }
+  }, []);
+
+  // Terminal failure: stop polling, keep the overlay up in its error state
+  const failProcessing = useCallback((message) => {
+    stopPolling();
+    setProcessingError(message);
+  }, [stopPolling]);
+
+  // Polling function to check processing status ({status, progress, error})
   const pollProcessingStatus = useCallback(async (sid) => {
     try {
       const status = await apiService.getProcessingStatus(sid);
+      consecutiveErrorsRef.current = 0;
       setProcessingStatus(status);
 
       // If processing is complete, stop polling and navigate
-      if (status.processing_status === 'completed') {
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
+      if (status.status === 'completed') {
+        stopPolling();
         setProcessing(false);
         toast.success('Processing completed successfully!');
         navigate(`/validation/${sid}`);
-      } else if (status.processing_status === 'failed') {
-        if (pollingIntervalRef.current) {
-          clearInterval(pollingIntervalRef.current);
-          pollingIntervalRef.current = null;
-        }
-        setProcessing(false);
-        toast.error(status.processing_message || 'Processing failed');
+      } else if (status.status === 'failed') {
+        failProcessing(status.error || status.progress?.message || 'Processing failed');
+        toast.error(status.error || 'Processing failed');
+      } else if (Date.now() - pollStartRef.current > POLL_DEADLINE_MS) {
+        failProcessing('Processing timed out. The server may be overloaded — please try again later.');
       }
     } catch (error) {
       console.error('Error polling status:', error);
-      // Don't show error toast for polling failures, just log it
+      consecutiveErrorsRef.current += 1;
+      if (
+        consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
+        Date.now() - pollStartRef.current > POLL_DEADLINE_MS
+      ) {
+        failProcessing('Lost connection to the server while processing. Please try again.');
+      }
     }
-  }, [navigate]);
+  }, [navigate, stopPolling, failProcessing]);
 
   // Cleanup polling on unmount
   useEffect(() => {
@@ -133,23 +156,26 @@ const EnhancedFileUpload = () => {
 
     setProcessing(true);
     setProcessingStatus(null);
+    setProcessingError(null);
 
     try {
       // Send BOTH staged files together in one request (single session)
       const sid = await uploadFiles([staged.pdf, staged.excel]);
 
-      // Trigger processing with that session (returns immediately)
+      // Queue processing for that session (202 — the worker picks up the job)
       await apiService.processDocuments(sid);
 
-      // Start polling for status every 10 seconds
+      // Start polling for status, bounded by deadline + consecutive-error cap
+      pollStartRef.current = Date.now();
+      consecutiveErrorsRef.current = 0;
       pollingIntervalRef.current = setInterval(() => {
         pollProcessingStatus(sid);
-      }, 7000);
+      }, POLL_INTERVAL_MS);
 
       // Also poll immediately
       pollProcessingStatus(sid);
     } catch (error) {
-      const msg = error?.response?.data?.detail || error.message || 'Processing failed';
+      const msg = error.message || 'Processing failed';
       toast.error('Processing failed: ' + msg);
       setProcessing(false);
     }
@@ -199,45 +225,69 @@ const EnhancedFileUpload = () => {
       {processing && (
         <div className="fixed inset-0 bg-white/98 backdrop-blur flex items-center justify-center z-50 p-4">
           <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-md w-full">
-            <LoadingSpinner size="xl" />
-            <div className="text-center space-y-3 w-full">
-              <p className="text-lg font-semibold text-gray-900">Processing Documents</p>
-              {processingStatus ? (
-                <div className="space-y-2">
-                  <p className="text-sm text-gray-700 font-medium">
-                    {processingStatus.processing_message || 'Processing...'}
-                  </p>
-                  {processingStatus.total_pages > 0 && (
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs text-gray-600">
-                        <span>PDF Pages</span>
-                        <span>{processingStatus.pages_completed || processingStatus.current_page}/{processingStatus.total_pages}</span>
-                      </div>
-                      <div className="w-full bg-gray-200 rounded-full h-2">
-                        <div
-                          className="bg-blue-600 h-2 rounded-full transition-all duration-300"
-                          style={{
-                            width: `${((processingStatus.pages_completed || processingStatus.current_page) / processingStatus.total_pages) * 100}%`
-                          }}
-                        ></div>
-                      </div>
+            {processingError ? (
+              <>
+                <div className="inline-flex items-center justify-center w-12 h-12 bg-red-100 rounded-lg">
+                  <AlertTriangle className="h-6 w-6 text-red-600" />
+                </div>
+                <div className="text-center space-y-3 w-full">
+                  <p className="text-lg font-semibold text-gray-900">Processing Failed</p>
+                  <p className="text-sm text-gray-700">{processingError}</p>
+                  <button
+                    onClick={() => {
+                      setProcessing(false);
+                      setProcessingError(null);
+                      setProcessingStatus(null);
+                    }}
+                    className="mt-2 px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-150"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <LoadingSpinner size="xl" />
+                <div className="text-center space-y-3 w-full">
+                  <p className="text-lg font-semibold text-gray-900">Processing Documents</p>
+                  {processingStatus?.progress ? (
+                    <div className="space-y-2">
+                      <p className="text-sm text-gray-700 font-medium">
+                        {processingStatus.progress.message || 'Processing...'}
+                      </p>
+                      {processingStatus.progress.total_pages > 0 && (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs text-gray-600">
+                            <span>PDF Pages</span>
+                            <span>{processingStatus.progress.pages_completed || 0}/{processingStatus.progress.total_pages}</span>
+                          </div>
+                          <div className="w-full bg-gray-200 rounded-full h-2">
+                            <div
+                              className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                              style={{
+                                width: `${((processingStatus.progress.pages_completed || 0) / processingStatus.progress.total_pages) * 100}%`
+                              }}
+                            ></div>
+                          </div>
+                        </div>
+                      )}
+                      {processingStatus.progress.pdf_values_extracted > 0 && (
+                        <p className="text-xs text-gray-600">
+                          {processingStatus.progress.pdf_values_extracted} PDF values extracted
+                        </p>
+                      )}
+                      {processingStatus.progress.excel_embeddings_created > 0 && (
+                        <p className="text-xs text-gray-600">
+                          {processingStatus.progress.excel_embeddings_created}/{processingStatus.progress.total_excel_cells} Excel embeddings created
+                        </p>
+                      )}
                     </div>
-                  )}
-                  {processingStatus.pdf_values_extracted > 0 && (
-                    <p className="text-xs text-gray-600">
-                      {processingStatus.pdf_values_extracted} PDF values extracted
-                    </p>
-                  )}
-                  {processingStatus.excel_embeddings_created > 0 && (
-                    <p className="text-xs text-gray-600">
-                      {processingStatus.excel_embeddings_created}/{processingStatus.total_excel_cells} Excel embeddings created
-                    </p>
+                  ) : (
+                    <p className="text-sm text-gray-600">Initializing processing...</p>
                   )}
                 </div>
-              ) : (
-                <p className="text-sm text-gray-600">Initializing processing...</p>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}
