@@ -14,16 +14,12 @@ import structlog
 
 from app.db.models import AuditSession, Document, merge_result
 from app.db.session import SessionLocal
-from app.services.ai.enhanced_ai_service import get_ai_service
-from app.services.storage import faiss_dir, find_document_path, preview_dir
+from app.services.ai.audit_service import AuditService
+from app.services.ai.embeddings import clear_embeddings
+from app.services.storage import find_document_path, preview_dir
 from app.worker.queue import ClaimedJob
 
 logger = structlog.get_logger()
-
-# The EnhancedGeminiService singleton stores the loaded FAISS index/contexts on
-# itself, so two concurrent direct audits in one process would clobber each
-# other. Serialize them until Phase 5 replaces FAISS with per-session pgvector.
-_direct_audit_lock = asyncio.Lock()
 
 
 def render_previews(pdf_path: str, out_dir: Path) -> int:
@@ -98,12 +94,10 @@ async def process_comprehensive(job: ClaimedJob) -> None:
         }})
         db.commit()
 
+        ai = AuditService(session_id)
+
         # Pass db session to PDF extraction for status updates
-        pdf_analysis = await get_ai_service().extract_comprehensive_pdf_data(
-            str(pdf_path),
-            db_session=db,
-            session_id=session_id
-        )
+        pdf_analysis = await ai.extract_pdf(str(pdf_path), db_session=db)
 
         merge_result(session, {"progress": {"message": "PDF extraction completed"}})
         db.commit()
@@ -116,12 +110,15 @@ async def process_comprehensive(job: ClaimedJob) -> None:
             "total_excel_files": len(excel_docs),
             "files_processed": 0,
             "total_excel_values_extracted": 0,
-            "processing_errors": 0,
             "extraction_start_time": start_time.isoformat()
         }
 
-        session_faiss_dir = str(faiss_dir(session_id))
+        # Delete-before-insert: reprocessing the same session never leaves
+        # stale embedding rows behind (a crash mid-job restarts clean).
+        await asyncio.to_thread(clear_embeddings, session_id)
 
+        # Any Excel failure (parse, embed, store) propagates and fails the
+        # job — partially-indexed sessions are never marked completed.
         for excel_doc in excel_docs:
             logger.info(f"COMPREHENSIVE Excel processing: {excel_doc.original_filename}")
             merge_result(session, {"progress": {
@@ -129,34 +126,19 @@ async def process_comprehensive(job: ClaimedJob) -> None:
             }})
             db.commit()
 
-            try:
-                excel_path = find_document_path(excel_doc)
-                if excel_path is None:
-                    raise RuntimeError(f"Excel file missing on disk: {excel_doc.stored_path}")
+            excel_path = find_document_path(excel_doc)
+            if excel_path is None:
+                raise RuntimeError(f"Excel file missing on disk: {excel_doc.stored_path}")
 
-                # Use the comprehensive Excel extraction with status updates
-                excel_analysis = await get_ai_service().analyze_excel_comprehensive(
-                    str(excel_path),
-                    session_id=session_id,
-                    faiss_dir=session_faiss_dir,
-                )
+            # Comprehensive Excel extraction → per-session pgvector embeddings
+            excel_analysis = await ai.analyze_excel(str(excel_path))
 
-                excel_analyses[excel_doc.id] = excel_analysis
-                # potential_sources is a count (the extracted values live in the vector DB)
-                extracted_count = int(excel_analysis.get("potential_sources") or 0)
-                excel_summary["count"] += extracted_count
-                comprehensive_statistics["total_excel_values_extracted"] += extracted_count
-                comprehensive_statistics["files_processed"] += 1
-
-            except Exception as excel_error:
-                logger.error(f"Error processing Excel file {excel_doc.original_filename}: {excel_error}")
-                comprehensive_statistics["processing_errors"] += 1
-                merge_result(session, {"progress": {
-                    "message": f"Error processing {excel_doc.original_filename}: {str(excel_error)}"
-                }})
-                db.commit()
-                # Continue with other files instead of failing completely
-                continue
+            excel_analyses[excel_doc.id] = excel_analysis
+            # potential_sources is a count (the extracted values live in the vector DB)
+            extracted_count = int(excel_analysis.get("potential_sources") or 0)
+            excel_summary["count"] += extracted_count
+            comprehensive_statistics["total_excel_values_extracted"] += extracted_count
+            comprehensive_statistics["files_processed"] += 1
 
         # Calculate processing performance
         end_time = datetime.now(timezone.utc)
@@ -216,113 +198,107 @@ async def process_comprehensive(job: ClaimedJob) -> None:
 
 
 async def direct_audit(job: ClaimedJob) -> None:
-    """Direct comprehensive audit of validated PDF values against the FAISS index."""
+    """Direct comprehensive audit of validated PDF values against the parent
+    session's pgvector embeddings. Safe to run concurrently — all retrieval
+    state is per-session in the database."""
     audit_session_id = job.session_id
 
-    async with _direct_audit_lock:
-        db = SessionLocal()
-        try:
-            logger.info(f"Audit processing started for: {audit_session_id}")
+    db = SessionLocal()
+    try:
+        logger.info(f"Audit processing started for: {audit_session_id}")
 
-            audit_session = db.query(AuditSession).filter(
-                AuditSession.id == audit_session_id,
-                AuditSession.kind == "direct_audit"
-            ).first()
+        audit_session = db.query(AuditSession).filter(
+            AuditSession.id == audit_session_id,
+            AuditSession.kind == "direct_audit"
+        ).first()
 
-            if not audit_session:
-                raise RuntimeError(f"Audit session not found: {audit_session_id}")
+        if not audit_session:
+            raise RuntimeError(f"Audit session not found: {audit_session_id}")
 
-            audit_input = (audit_session.result or {}).get("input", {})
-            audit_metadata = (audit_session.result or {}).get("metadata", {})
-            pdf_values = audit_input.get("pdf_values") or []
-            parent_id = audit_session.parent_id
+        audit_input = (audit_session.result or {}).get("input", {})
+        audit_metadata = (audit_session.result or {}).get("metadata", {})
+        pdf_values = audit_input.get("pdf_values") or []
+        parent_id = audit_session.parent_id
 
-            if not pdf_values:
-                raise RuntimeError("No PDF values available for audit")
+        if not pdf_values:
+            raise RuntimeError("No PDF values available for audit")
 
-            fdir = faiss_dir(parent_id) if parent_id else None
-            if fdir is None or not (fdir / "faiss_index.index").is_file():
-                raise RuntimeError(
-                    "Source data index not found — re-run document processing"
-                )
+        if not parent_id:
+            raise RuntimeError("Audit session has no parent validation session")
 
-            # Update status to processing
-            audit_session.status = "processing"
-            merge_result(audit_session, {"progress": {"message": "Initializing audit process..."}})
-            db.commit()
+        # Update status to processing
+        audit_session.status = "processing"
+        merge_result(audit_session, {"progress": {"message": "Initializing audit process..."}})
+        db.commit()
 
-            start_time = datetime.now(timezone.utc)
+        start_time = datetime.now(timezone.utc)
 
-            # Calculate batches
-            batch_size = 10
-            total_batches = math.ceil(len(pdf_values) / batch_size)
+        # Calculate batches
+        batch_size = 10
+        total_batches = math.ceil(len(pdf_values) / batch_size)
 
-            audit_session.progress = 0
-            merge_result(audit_session, {"progress": {
-                "total_batches": total_batches,
-                "current_batch": 0,
-            }})
-            db.commit()
+        audit_session.progress = 0
+        merge_result(audit_session, {"progress": {
+            "total_batches": total_batches,
+            "current_batch": 0,
+        }})
+        db.commit()
 
-            # Use enhanced Gemini service for comprehensive direct audit with progress updates
-            audit_results = await get_ai_service().run_direct_comprehensive_audit(
-                pdf_json_data=pdf_values,
-                batch_size=batch_size,
-                db_session=db,
-                audit_session_id=audit_session_id,
-                faiss_dir=str(fdir),
-            )
+        # Per-job stateless service; retrieval keyed by the parent session
+        ai = AuditService(audit_session_id, source_session_id=parent_id)
+        audit_results = await ai.run_direct_audit(
+            pdf_values,
+            batch_size=batch_size,
+            db_session=db,
+        )
 
-            if isinstance(audit_results, dict) and audit_results.get("error"):
-                raise RuntimeError(str(audit_results["error"]))
+        end_time = datetime.now(timezone.utc)
+        audit_duration = (end_time - start_time).total_seconds()
 
-            end_time = datetime.now(timezone.utc)
-            audit_duration = (end_time - start_time).total_seconds()
-
-            # Prepare audit results with metadata
-            enhanced_audit_results = {
-                **audit_results,
-                "audit_metadata": {
-                    **audit_metadata,
-                    "completion_timestamp": end_time.isoformat(),
-                    "audit_duration_seconds": audit_duration,
-                    "values_per_second": len(pdf_values) / max(audit_duration, 1),
-                    "excel_comparison_scope": "comprehensive_all_sources",
-                    "limitations_removed": [
-                        "excel_extraction_limits",
-                        "mapping_bottlenecks",
-                        "artificial_cell_limits",
-                        "sheet_count_restrictions"
-                    ]
-                }
+        # Prepare audit results with metadata
+        enhanced_audit_results = {
+            **audit_results,
+            "audit_metadata": {
+                **audit_metadata,
+                "completion_timestamp": end_time.isoformat(),
+                "audit_duration_seconds": audit_duration,
+                "values_per_second": len(pdf_values) / max(audit_duration, 1),
+                "excel_comparison_scope": "comprehensive_all_sources",
+                "limitations_removed": [
+                    "excel_extraction_limits",
+                    "mapping_bottlenecks",
+                    "artificial_cell_limits",
+                    "sheet_count_restrictions"
+                ]
             }
+        }
 
-            # Save results (merge_result reassigns — in-place JSONB mutation never persists)
-            audit_session.status = "completed"
-            merge_result(audit_session, {
-                "audit_results": enhanced_audit_results,
-                "metadata": {
-                    "completion_timestamp": end_time.isoformat(),
-                    "audit_duration_seconds": audit_duration,
-                },
-                "progress": {
-                    "message": "Audit completed successfully",
-                    "completed_at": datetime.now(timezone.utc).isoformat(),
-                },
-            })
+        # Save results (merge_result reassigns — in-place JSONB mutation never persists)
+        audit_session.status = "completed"
+        merge_result(audit_session, {
+            "audit_results": enhanced_audit_results,
+            "metadata": {
+                "completion_timestamp": end_time.isoformat(),
+                "audit_duration_seconds": audit_duration,
+            },
+            "progress": {
+                "message": "Audit completed successfully",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        })
 
-            db.commit()
+        db.commit()
 
-            summary = audit_results.get("summary", {})
-            matched = summary.get("matched", 0)
-            total_audited = summary.get("total", len(pdf_values))
+        summary = audit_results.get("summary", {})
+        matched = summary.get("matched", 0)
+        total_audited = summary.get("total", len(pdf_values))
 
-            logger.info(f"Audit completed: {audit_session_id}")
-            logger.info(f"Results: {matched}/{total_audited} values matched")
-            logger.info(f"Performance: {audit_duration:.2f}s, {len(pdf_values) / max(audit_duration, 1):.2f} values/sec")
+        logger.info(f"Audit completed: {audit_session_id}")
+        logger.info(f"Results: {matched}/{total_audited} values matched")
+        logger.info(f"Performance: {audit_duration:.2f}s, {len(pdf_values) / max(audit_duration, 1):.2f} values/sec")
 
-        finally:
-            db.close()
+    finally:
+        db.close()
 
 
 HANDLERS = {

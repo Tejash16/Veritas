@@ -20,6 +20,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -191,6 +192,31 @@ class Job(Base):
     )
 
     __table_args__ = (Index("ix_jobs_status_run_after", "status", "run_after"),)
+
+
+class Embedding(Base):
+    """One embedded Excel cell context, keyed by its validation session.
+
+    embedding is stored L2-normalized (gemini-embedding-001 truncated to 768
+    dims is NOT unit-norm — services/ai/embeddings.py re-normalizes before
+    insert), so cosine distance ranks identically to inner product.
+    meta holds the full CellContext dict (value, cell_address, full_context,
+    table_title, sheet_name, data_type, ...) used to rebuild audit contexts.
+    """
+
+    __tablename__ = "embeddings"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("audit_sessions.id", ondelete="CASCADE"), index=True
+    )
+    sheet: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    chunk_text: Mapped[str] = mapped_column(Text)
+    # Attribute must not be `metadata` (reserved by DeclarativeBase); the
+    # column name in Postgres stays "metadata".
+    meta: Mapped[dict] = mapped_column("metadata", JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    embedding: Mapped[list[float]] = mapped_column(Vector(768))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Document(Base):

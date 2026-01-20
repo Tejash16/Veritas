@@ -35,8 +35,20 @@ class Settings(BaseSettings):
     # CORS — empty list disables the middleware entirely
     CORS_ORIGINS: Annotated[list[str], NoDecode] = []
 
-    # AI
-    GOOGLE_API_KEY: str | None = None
+    # AI — Vertex AI via google-genai. Empty/unset GCP_PROJECT disables AI features.
+    # Credentials come from GOOGLE_APPLICATION_CREDENTIALS (read by google-auth
+    # directly from the process env, not through Settings).
+    GCP_PROJECT: str | None = None
+    GCP_LOCATION: str = "global"  # Gemini generation endpoint
+    GCP_EMBED_LOCATION: str = "us-central1"  # gemini-embedding-001 is regional
+    # Optional convenience for local dev: when set here (e.g. via backend/.env),
+    # the client factory exports it to os.environ so google-auth can see it.
+    # In Docker it is set directly in the container environment instead.
+    GOOGLE_APPLICATION_CREDENTIALS: str | None = None
+    GEMINI_MODEL: str = "gemini-2.5-pro"
+    EMBED_MODEL: str = "gemini-embedding-001"
+    EMBED_DIM: int = 768
+    EMBED_BATCH_SIZE: int = 100  # drop via env if Vertex rejects multi-instance requests
 
     # Application
     DEBUG: bool = False
