@@ -21,11 +21,10 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
 
 COPY . .
 
-# faiss_db: FAISS writes CWD-relative paths until Phase 5 removes it.
 # /data/uploads: chown before first mount so the named volume inherits ownership.
 RUN useradd -m appuser \
-    && mkdir -p /app/faiss_db /data/uploads \
-    && chown -R appuser:appuser /app/faiss_db /data/uploads
+    && mkdir -p /data/uploads \
+    && chown -R appuser:appuser /data/uploads
 
 USER appuser
 
