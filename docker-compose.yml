@@ -2,7 +2,10 @@
 x-backend-env: &backend-env
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-veritas}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-veritas}
   SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
-  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  GCP_PROJECT: ${GCP_PROJECT:-}
+  GCP_LOCATION: ${GCP_LOCATION:-global}
+  GCP_EMBED_LOCATION: ${GCP_EMBED_LOCATION:-us-central1}
+  GOOGLE_APPLICATION_CREDENTIALS: /secrets/sa.json
   UPLOAD_DIR: /data/uploads
   MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
   # Same-origin through nginx — CORS middleware stays disabled
@@ -34,6 +37,10 @@ services:
       ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?set ADMIN_INITIAL_PASSWORD in .env}
     volumes:
       - uploads:/data/uploads
+      # Directory mount (not a file mount): a missing file bind would silently
+      # create a root-owned directory; a defaulted dir mount lets the stack
+      # boot with AI disabled when no key is present.
+      - ${GCP_SA_DIR:-./secrets}:/secrets:ro
     ports:
       # Published for the vite dev proxy and direct API poking
       - "127.0.0.1:8008:8008"
@@ -56,6 +63,7 @@ services:
     environment: *backend-env
     volumes:
       - uploads:/data/uploads
+      - ${GCP_SA_DIR:-./secrets}:/secrets:ro
     depends_on:
       postgres:
         condition: service_healthy

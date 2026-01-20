@@ -29,12 +29,10 @@ backend/venv/
 backend/env/
 backend/.venv/
 
-# ============ FAISS Vector Database ============
-# Generated FAISS index and context files
-backend/faiss_db/
-faiss_db/
-*.index
-contexts.json
+# ============ GCP Credentials ============
+# Service-account keys — never commit
+/secrets/
+sa.json
 
 # ============ File Uploads ============
 # User-uploaded documents (PDFs and Excel files)
