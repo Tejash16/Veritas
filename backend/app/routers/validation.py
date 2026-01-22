@@ -12,6 +12,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, Job, User, uuid_or_none
 from app.db.session import get_db
@@ -174,7 +175,7 @@ async def start_direct_audit(
     # Add comprehensive audit metadata
     audit_metadata = {
         "audit_type": "comprehensive_direct_validation",
-        "ai_model": "gemini-2.5-pro-comprehensive",
+        "ai_model": get_settings().GEMINI_MODEL,
         "pdf_values_count": len(pdf_values),
         "excel_values_count": excel_norm["count"],
         "total_values_to_audit": len(pdf_values),

@@ -1,23 +1,12 @@
-import pandas as pd
-import numpy as np
-import openpyxl
-from openpyxl import load_workbook
-import faiss
 import re
-import os
-import json
-from typing import List, Dict, Any, Tuple, Optional
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
-import google.generativeai as genai
-from sklearn.cluster import DBSCAN
-import logging
-from pathlib import Path
-import time
-import structlog
+from typing import Any, Dict, List, Optional, Tuple
 
-from app.core.config import get_settings
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
 import numpy as np
+import structlog
+from openpyxl import load_workbook
+from sklearn.cluster import DBSCAN
 
 # Configure logging
 logger = structlog.get_logger()
@@ -36,41 +25,24 @@ class CellContext:
     confidence_score: float = 0.0
 
 @dataclass
-class ValidationResult:
-    """Data class for validation results"""
-    query_value: str
-    query_context: str
-    matches: List[Dict[str, Any]]
-    best_match_confidence: float
-    validation_status: str
-
-@dataclass
 class AnalysisResult:
-    """Data transfer object for analysis results"""
-    faiss_index: Any
-    faiss_index_path: Any
-    analysedValues: Any
+    """Data transfer object for analysis results.
+
+    contexts: serializable cell-context dicts (embedded and stored in pgvector
+    by services/ai/embeddings.py — this module does no AI work).
+    """
+    contexts: List[Dict[str, Any]]
+    count: int
 
 class ExcelAuditSystem:
     """
-    Comprehensive Excel-PDF Audit System using FAISS and Gemini embeddings
+    Pure-CPU Excel structure analysis: table detection (DBSCAN) + per-cell
+    context extraction. Embedding and storage happen in services/ai.
     """
 
     def __init__(self):
         """Initialize the audit system"""
-        self.context_database: List[CellContext] = []
-        self.faiss_index = None
-        self.embeddings = []
-
-        api_key = get_settings().GOOGLE_API_KEY
-        if not api_key:
-            raise ValueError("GOOGLE_API_KEY is required for Gemini 2.5 Pro")
-        
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel('gemini-2.0-flash-exp')
-        self.ai_enabled = True
-
-        logger.info("Enhanced Gemini 2.5 Pro EXCEL Service initialized with comprehensive extraction settings")
+        self.context_database: List[Dict[str, Any]] = []
 
         # Data type patterns (fixed regex with raw strings)
         self.data_patterns = {
@@ -155,7 +127,6 @@ class ExcelAuditSystem:
         self,
         excel_file_path: str,
         progress_callback=None,
-        faiss_dir: str = None
     ) -> AnalysisResult:
         """
         Main entry point for comprehensive Excel analysis
@@ -163,17 +134,11 @@ class ExcelAuditSystem:
         Args:
             excel_file_path: Path to Excel file
             progress_callback: Optional callback(phase, current, total, message) for progress updates
-            faiss_dir: Directory for the FAISS index + contexts JSON. Per-session
-                (UPLOAD_DIR/{sid}/faiss) in the worker; legacy shared "faiss_db"
-                when omitted.
         """
         logger.info(f"Starting comprehensive analysis of: {excel_file_path}")
-        self._faiss_dir = faiss_dir or "faiss_db"
 
         try:
             self.context_database.clear()
-            self.embeddings.clear()
-            self.faiss_index = None
 
             # 🔹 OPTIMIZATION 1: Load workbook ONCE in main process
             logger.info("Loading workbook and extracting sheet data...")
@@ -205,7 +170,6 @@ class ExcelAuditSystem:
                 'sheets_processed': 0,
                 'tables_detected': 0,
                 'contexts_extracted': 0,
-                'embeddings_created': 0,
                 'processing_status': 'success'
             }
 
@@ -226,8 +190,9 @@ class ExcelAuditSystem:
                 for f in as_completed(futures):
                     sheet_name, context_dicts, tables_count = f.result()
 
-                    # Convert dicts back to CellContext objects
-                    contexts = [CellContext(**c) for c in context_dicts]
+                    # Contexts stay as serializable dicts — the caller embeds
+                    # and stores them via services/ai/embeddings.py.
+                    contexts = context_dicts
 
                     self.context_database.extend(contexts)
                     analysis_results['contexts_extracted'] += len(contexts)
@@ -244,44 +209,9 @@ class ExcelAuditSystem:
                             f"Processed {analysis_results['sheets_processed']}/{total_sheets} sheets ({analysis_results['contexts_extracted']} cells extracted)"
                         )
 
-            # 🔹 OPTIMIZATION 2: Batched embedding creation
-            if self.context_database:
-                total_contexts = len(self.context_database)
-                if progress_callback:
-                    progress_callback("creating_embeddings", 0, total_contexts, "Creating embeddings...")
-
-                self._create_embeddings_batched(batch_size=100)
-                analysis_results['embeddings_created'] = len(self.embeddings)
-
-                if progress_callback:
-                    progress_callback(
-                        "creating_embeddings",
-                        len(self.embeddings),
-                        total_contexts,
-                        f"Created {len(self.embeddings)} embeddings"
-                    )
-
-                if progress_callback:
-                    progress_callback("building_index", 0, 0, "Building FAISS index...")
-
-                faiss_index = self._build_faiss_index()
-
-                if progress_callback:
-                    progress_callback("building_index", 1, 1, "FAISS index built successfully")
-            else:
-                faiss_index = None
-
-            # Save contexts JSON
-            context_json_path = os.path.join(self._faiss_dir, "contexts.json")
-            os.makedirs(os.path.dirname(context_json_path), exist_ok=True)
-            with open(context_json_path, "w", encoding="utf-8") as f:
-                json.dump([c.__dict__ for c in self.context_database], f, ensure_ascii=False, indent=4, default=str)
-            logger.info(f"Contexts saved to {context_json_path}")
-
             return AnalysisResult(
-                faiss_index=faiss_index,
-                faiss_index_path=os.path.join(self._faiss_dir, "faiss_index.index"),
-                analysedValues=len(self.context_database)
+                contexts=list(self.context_database),
+                count=len(self.context_database),
             )
 
         except Exception as e:
@@ -467,43 +397,6 @@ class ExcelAuditSystem:
 
         return headers if headers else ['Unknown_Row']
 
-    # @staticmethod
-    # def _get_col_hierarchy_from_data(cell_data, table, col_num):
-    #     headers = []
-    #     col_idx = col_num - 1  # Convert to 0-index
-
-    #     # Step 1: Check if "Column Labels" appears above this column
-    #     found_column_labels_row = None
-    #     for row_idx in range(table['min_row'] - 1, table['max_row']):
-    #         if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
-    #             val = cell_data[row_idx][col_idx]['value']
-    #             if isinstance(val, str) and "column label" in val.lower():
-    #                 found_column_labels_row = row_idx
-    #                 break
-
-    #     # Step 2: If found, take the text immediately below as column headers
-    #     if found_column_labels_row is not None:
-    #         header_row_idx = found_column_labels_row + 1
-    #         if header_row_idx < len(cell_data) and col_idx < len(cell_data[header_row_idx]):
-    #             val = cell_data[header_row_idx][col_idx]['value']
-    #             if isinstance(val, str) and val.strip() and not ExcelAuditSystem._is_numeric_value_static(val):
-    #                 headers.append(val.strip())
-
-    #     # Step 3: Fallback to original logic if nothing found
-    #     if not headers:
-    #         for row_offset in range(min(3, table['max_row'] - table['min_row'] + 1)):
-    #             row_idx = table['min_row'] - 1 + row_offset
-    #             if row_idx < len(cell_data) and col_idx < len(cell_data[row_idx]):
-    #                 cell = cell_data[row_idx][col_idx]
-    #                 if cell['value'] and isinstance(cell['value'], str):
-    #                     header = str(cell['value']).strip()
-    #                     print(f"Headers for cell{header}:  ", header)
-    #                     if header and not ExcelAuditSystem._is_numeric_value_static(header):
-    #                         print(f"Appending header for cell{header}:  ", header)
-    #                         headers.append(header)
-    #                         break
-
-    #     return headers if headers else ['Unknown_Col']
     @staticmethod
     def _get_col_hierarchy_from_data(cell_data: List[List[Dict]], table: Dict[str, Any], 
                                     col_num: int) -> List[str]:
@@ -673,71 +566,4 @@ class ExcelAuditSystem:
             parts.append(f"{value} amount")
         
         return " ".join(parts)
-
-    def _create_embeddings_batched(self, batch_size: int = 100) -> None:
-        """
-        OPTIMIZED: Generate Gemini embeddings in batches with correct task_type
-        """
-        logger.info(f"Creating embeddings for {len(self.context_database)} contexts in batches of {batch_size}...")
-
-        # Preprocess texts consistently (lowercase and strip whitespace)
-        texts = [c.full_context.lower().strip() for c in self.context_database]
-        self.embeddings = []
-
-        for i in range(0, len(texts), batch_size):
-            batch_texts = texts[i:i + batch_size]
-            try:
-                # --- FIX: Added task_type for document embedding ---
-                result = genai.embed_content(
-                    model="models/embedding-001", 
-                    content=batch_texts,
-                    task_type="RETRIEVAL_DOCUMENT"
-                )
-                
-                # The API returns a dictionary with an 'embedding' key holding a list of vectors
-                if isinstance(result, dict) and 'embedding' in result:
-                    batch_embeddings = result['embedding']
-                    for emb_vector in batch_embeddings:
-                        arr = np.array(emb_vector, dtype=np.float32)
-                        self.embeddings.append(arr)
-                else:
-                    logger.warning(f"Unexpected API response for batch {i}. Creating random embeddings as fallback.")
-                    for _ in batch_texts:
-                        self.embeddings.append(np.random.rand(768).astype(np.float32))
-
-                logger.info(f"Generated embeddings for batch {i//batch_size + 1}/{(len(texts)-1)//batch_size + 1}")
-
-            except Exception as e:
-                logger.error(f"Embedding failed for batch starting at index {i}: {e}")
-                for _ in batch_texts:
-                    self.embeddings.append(np.random.rand(768).astype(np.float32))
-
-        logger.info(f"Generated total {len(self.embeddings)} embeddings")
-
-    def _build_faiss_index(self) -> None:
-        """Optimize for similarity search using FAISS"""
-        if not self.embeddings:
-            raise ValueError("No embeddings available to build index")
-
-        # Convert embeddings to numpy array
-        embedding_matrix = np.stack(self.embeddings) 
-
-        # Create FAISS index
-        dimension = embedding_matrix.shape[1]
-        faiss_index = faiss.IndexFlatIP(dimension)
-
-        # Normalize vectors for cosine similarity
-        faiss.normalize_L2(embedding_matrix)
-
-        # Add embeddings to index
-        faiss_index.add(embedding_matrix)
-
-        logger.info(f"FAISS index built with {faiss_index.ntotal} vectors")
-        save_path = os.path.join(getattr(self, "_faiss_dir", "faiss_db"), "faiss_index.index")
-        os.makedirs(os.path.dirname(save_path), exist_ok=True)
-        
-        faiss.write_index(faiss_index, save_path)
-        logger.info(f"FAISS index saved to {save_path}")
-
-        return faiss_index
 

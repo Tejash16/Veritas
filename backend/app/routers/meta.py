@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
-from app.services.ai.enhanced_ai_service import get_ai_service
+from app.core.config import get_settings
+from app.services.ai.client import ai_configured
 
 router = APIRouter()
 
@@ -15,7 +16,7 @@ async def root():
         "message": "Veritas AI Auditor - Comprehensive Direct Validation Edition",
         "version": "1.0.0",
         "status": "operational",
-        "ai_model": "gemini-2.5-pro",
+        "ai_model": get_settings().GEMINI_MODEL,
         "features": [
             "comprehensive_gemini_pdf_extraction",
             "comprehensive_excel_extraction_no_limits",
@@ -37,15 +38,10 @@ async def root():
 
 @router.get("/health")
 async def health_check():
-    try:
-        ai_enabled = get_ai_service().ai_enabled
-    except Exception:
-        ai_enabled = False
-
     return {
         "status": "healthy",
         "service": "veritas-comprehensive-validation",
-        "ai_model": "gemini-2.5-pro",
-        "ai_enabled": ai_enabled,
+        "ai_model": get_settings().GEMINI_MODEL,
+        "ai_enabled": ai_configured(),
         "timestamp": datetime.now(timezone.utc).isoformat()
     }

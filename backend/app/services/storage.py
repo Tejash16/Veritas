@@ -96,7 +96,7 @@ def find_document_path(document) -> Path | None:
 
 
 def session_dir(session_id: str) -> Path:
-    """Root directory for one session's files (uploads, previews, faiss)."""
+    """Root directory for one session's files (uploads, previews)."""
     return get_settings().UPLOAD_DIR / session_id
 
 
@@ -108,12 +108,3 @@ def preview_dir(session_id: str) -> Path:
 def preview_page_path(session_id: str, page: int) -> Path:
     """Path of one rendered preview page (1-based)."""
     return preview_dir(session_id) / f"page_{page}.png"
-
-
-def faiss_dir(session_id: str) -> Path:
-    """Per-session FAISS index/context directory (interim until Phase 5 pgvector).
-
-    Lives on the uploads volume so a direct_audit job requeued after a worker
-    restart still finds the index its parent processing job wrote.
-    """
-    return session_dir(session_id) / "faiss"

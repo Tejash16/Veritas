@@ -4,6 +4,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
@@ -99,7 +100,7 @@ async def get_direct_audit_results(
         "upload_session_id": audit_session.parent_id,
         "status": audit_session.status,
         "approach": "comprehensive_direct_validation",
-        "ai_model": "gemini-2.5-pro",
+        "ai_model": get_settings().GEMINI_MODEL,
         "created_date": audit_session.created_at.isoformat(),
         "completion_date": progress.get("completed_at"),
         "validated_pdf_values": audit_input.get("pdf_values"),
