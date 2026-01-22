@@ -26,4 +26,8 @@ export default defineConfig({
     },
   },
   preview: { port: 3000, strictPort: true },
+  test: {
+    environment: 'node', // pure-function tests only; add jsdom when component tests arrive
+    include: ['src/**/*.test.{js,jsx}'],
+  },
 });
