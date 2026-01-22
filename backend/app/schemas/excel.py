@@ -1,6 +1,11 @@
-"""Excel viewer response models."""
+"""Excel viewer response schemas (tile-based, Phase 7).
 
-from typing import Any, List
+The /tile response is a raw precomputed JSON file and intentionally has no
+pydantic model — its shape ({"values": [...], "merges": [...]}) is documented
+in app/services/excel_tiler.py.
+"""
+
+from typing import List
 
 from pydantic import BaseModel
 
@@ -11,15 +16,8 @@ class SheetMeta(BaseModel):
     cols: int
 
 
-class MetaResponse(BaseModel):
-    file_id: str
+class TileMetaResponse(BaseModel):
+    document_id: str
+    tile_rows: int
+    tile_cols: int
     sheets: List[SheetMeta]
-
-
-class PageResponse(BaseModel):
-    sheet: str
-    r0: int   # 1-based inclusive
-    r1: int   # 1-based inclusive
-    c0: int   # 1-based inclusive
-    c1: int   # 1-based inclusive
-    data: List[List[Any]]

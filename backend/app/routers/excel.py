@@ -1,143 +1,91 @@
-"""Excel viewer endpoints (tile-based data fetching).
+"""Excel viewer endpoints: fixed 100x50 tiles precomputed by the processing job.
 
-Secured in Phase 1: Bearer auth + DB-based path resolution (no user input ever
-joined into a filesystem path) + an interim cap on requested range size. The
-full tile redesign lands in Phase 7.
+Phase 7 replaced the client-chosen-range /page endpoint. Tiles are served
+straight from disk (FileResponse — no workbook ever reopens per request);
+an absent tile file means "empty" and returns a canned empty body. Sessions
+processed before Phase 7 get their tiles built lazily on first meta request
+(app/services/excel_tiler.ensure_tiles).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from openpyxl import load_workbook
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
-from app.schemas.excel import MetaResponse, PageResponse, SheetMeta
-from app.services.storage import resolve_document_path
+from app.schemas.excel import TileMetaResponse
+from app.services.excel_tiler import ensure_tiles
+from app.services.storage import tile_path
 
 router = APIRouter()
 
-# Interim hard cap on cells per request. The current frontend tile is
-# 1250 rows x 250 cols = 312,500 cells; Phase 7 shrinks tiles to 100x50.
-MAX_CELLS = 320_000
+# Tiles never change once a document is uploaded (documents are immutable),
+# so the browser may cache them; `private` keeps shared caches out.
+_CACHE_HEADERS = {"Cache-Control": "private, max-age=3600"}
 
 
-def _get_owned_excel_document(file_id: str, current_user: User, db: Session) -> Document:
+def _get_owned_excel_document(document_id: str, current_user: User, db: Session) -> Document:
     # 404 on malformed, missing, and not-owned alike: no existence leak.
     # Ownership goes through the session (documents no longer carry user_id).
-    fid = uuid_or_none(file_id)
-    if fid is None:
-        raise HTTPException(status_code=404, detail=f"Excel file not found: {file_id}")
+    did = uuid_or_none(document_id)
+    if did is None:
+        raise HTTPException(status_code=404, detail=f"Excel file not found: {document_id}")
 
     document = db.query(Document).join(
         AuditSession, Document.session_id == AuditSession.id
     ).filter(
-        Document.id == fid,
+        Document.id == did,
         AuditSession.user_id == current_user.id,
         Document.kind == "excel"
     ).first()
 
     if not document:
-        raise HTTPException(status_code=404, detail=f"Excel file not found: {file_id}")
+        raise HTTPException(status_code=404, detail=f"Excel file not found: {document_id}")
     return document
 
 
-@router.get("/meta", response_model=MetaResponse)
+@router.get("/{document_id}/meta", response_model=TileMetaResponse)
 def excel_meta(
-    file_id: str,
+    document_id: str,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
-    Get sheet list and dimensions for an Excel file.
-    GET /api/excel/meta?file_id=xxx
+    Sheet list, dimensions and the tile grid size for an Excel document.
+    GET /api/excel/{document_id}/meta
     """
-    document = _get_owned_excel_document(file_id, current_user, db)
-    path = resolve_document_path(document)
-
-    try:
-        wb = load_workbook(path, read_only=True, data_only=True)
-        try:
-            sheets = []
-            for sheet_name in wb.sheetnames:
-                ws = wb[sheet_name]
-                sheets.append(SheetMeta(
-                    name=sheet_name,
-                    rows=ws.max_row or 1,
-                    cols=ws.max_column or 1
-                ))
-        finally:
-            wb.close()
-        return MetaResponse(file_id=file_id, sheets=sheets)
-
-    except Exception:
-        raise HTTPException(400, detail="Workbook open error")
+    document = _get_owned_excel_document(document_id, current_user, db)
+    meta = ensure_tiles(document)
+    return TileMetaResponse(
+        document_id=document_id,
+        tile_rows=meta["tile_rows"],
+        tile_cols=meta["tile_cols"],
+        sheets=meta["sheets"],
+    )
 
 
-@router.get("/page", response_model=PageResponse)
-def excel_page(
-    file_id: str,
-    sheet: str,
-    r0: int = Query(..., ge=1, description="Start row (1-based)"),
-    r1: int = Query(..., ge=1, description="End row (1-based, inclusive)"),
-    c0: int = Query(..., ge=1, description="Start column (1-based)"),
-    c1: int = Query(..., ge=1, description="End column (1-based, inclusive)"),
+@router.get("/{document_id}/tile")
+def excel_tile(
+    document_id: str,
+    sheet: int = Query(..., ge=0, description="Sheet index (0-based, meta order)"),
+    tr: int = Query(..., ge=0, description="Tile row (0-based)"),
+    tc: int = Query(..., ge=0, description="Tile column (0-based)"),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """
-    Return a tile of Excel data (e.g., 200 rows × 50 cols).
-    GET /api/excel/page?file_id=xxx&sheet=Sheet1&r0=1&r1=200&c0=1&c1=50
+    One 100x50 tile: {"values": [...], "merges": [...]}.
+    GET /api/excel/{document_id}/tile?sheet=0&tr=3&tc=1
     """
-    if r1 < r0 or c1 < c0:
-        raise HTTPException(400, detail="Invalid range: end must be >= start")
+    document = _get_owned_excel_document(document_id, current_user, db)
+    meta = ensure_tiles(document)
 
-    if (r1 - r0 + 1) * (c1 - c0 + 1) > MAX_CELLS:
-        raise HTTPException(400, detail=f"Requested range too large (max {MAX_CELLS} cells)")
+    if sheet >= len(meta["sheets"]):
+        raise HTTPException(status_code=404, detail=f"Sheet not found: {sheet}")
 
-    document = _get_owned_excel_document(file_id, current_user, db)
-    path = resolve_document_path(document)
-
-    try:
-        wb = load_workbook(path, read_only=True, data_only=True)
-        try:
-            if sheet not in wb.sheetnames:
-                raise HTTPException(404, detail=f"Sheet not found: {sheet}")
-
-            ws = wb[sheet]
-            max_r = ws.max_row or 1
-            max_c = ws.max_column or 1
-
-            # Clamp to actual bounds
-            r0_clamped = max(1, min(r0, max_r))
-            r1_clamped = max(1, min(r1, max_r))
-            c0_clamped = max(1, min(c0, max_c))
-            c1_clamped = max(1, min(c1, max_c))
-
-            # Fetch data using iter_rows for efficiency
-            rows = ws.iter_rows(
-                min_row=r0_clamped,
-                max_row=r1_clamped,
-                min_col=c0_clamped,
-                max_col=c1_clamped,
-                values_only=True
-            )
-
-            # Convert to list, replacing None with empty string
-            data = [[("" if v is None else v) for v in row] for row in rows]
-        finally:
-            wb.close()
-
-        return PageResponse(
-            sheet=sheet,
-            r0=r0_clamped,
-            r1=r1_clamped,
-            c0=c0_clamped,
-            c1=c1_clamped,
-            data=data
-        )
-
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(400, detail="Read error")
+    path = tile_path(str(document.session_id), str(document.id), sheet, tr, tc)
+    if path.is_file():
+        return FileResponse(path, media_type="application/json", headers=_CACHE_HEADERS)
+    # Absent file = empty tile (out-of-range tr/tc lands here too — harmless)
+    return JSONResponse({"values": [], "merges": []}, headers=_CACHE_HEADERS)

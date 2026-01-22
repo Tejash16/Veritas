@@ -16,7 +16,8 @@ from app.db.models import AuditSession, Document, merge_result
 from app.db.session import SessionLocal
 from app.services.ai.audit_service import AuditService
 from app.services.ai.embeddings import clear_embeddings
-from app.services.storage import find_document_path, preview_dir
+from app.services.excel_tiler import build_tiles
+from app.services.storage import find_document_path, preview_dir, tiles_dir
 from app.worker.queue import ClaimedJob
 
 logger = structlog.get_logger()
@@ -129,6 +130,19 @@ async def process_comprehensive(job: ClaimedJob) -> None:
             excel_path = find_document_path(excel_doc)
             if excel_path is None:
                 raise RuntimeError(f"Excel file missing on disk: {excel_doc.stored_path}")
+
+            # Precompute viewer tiles first (fast) so the Excel viewer is usable
+            # while the slow AI step runs. Failure is non-fatal: tiles are a
+            # viewer artifact, and the lazy fallback rebuilds them at view time.
+            try:
+                await asyncio.to_thread(
+                    build_tiles, Path(excel_path), tiles_dir(session_id, str(excel_doc.id))
+                )
+            except Exception:
+                logger.warning(
+                    "Tile precompute failed; viewer will fall back to lazy tiling",
+                    document_id=str(excel_doc.id), exc_info=True,
+                )
 
             # Comprehensive Excel extraction → per-session pgvector embeddings
             excel_analysis = await ai.analyze_excel(str(excel_path))

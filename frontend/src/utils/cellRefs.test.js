@@ -1,5 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { parseMultipleCells, parseMultipleSheets } from './cellRefs';
+import { a1ToRC, colToLetter, parseMultipleCells, parseMultipleSheets } from './cellRefs';
+
+describe('colToLetter', () => {
+  it('handles the base-26 boundaries', () => {
+    expect(colToLetter(1)).toBe('A');
+    expect(colToLetter(26)).toBe('Z');
+    expect(colToLetter(27)).toBe('AA');
+    expect(colToLetter(52)).toBe('AZ');
+    expect(colToLetter(53)).toBe('BA');
+    expect(colToLetter(120)).toBe('DP');
+    expect(colToLetter(702)).toBe('ZZ');
+    expect(colToLetter(703)).toBe('AAA');
+  });
+});
+
+describe('a1ToRC', () => {
+  it('parses valid refs case-insensitively', () => {
+    expect(a1ToRC('B5')).toEqual({ row: 5, col: 2 });
+    expect(a1ToRC('aa10')).toEqual({ row: 10, col: 27 });
+    expect(a1ToRC('AZ1')).toEqual({ row: 1, col: 52 });
+  });
+
+  it('round-trips with colToLetter', () => {
+    for (const col of [1, 26, 27, 52, 120, 703]) {
+      expect(a1ToRC(`${colToLetter(col)}7`)).toEqual({ row: 7, col });
+    }
+  });
+
+  it('rejects invalid refs', () => {
+    expect(a1ToRC('B')).toBeNull();
+    expect(a1ToRC('5')).toBeNull();
+    expect(a1ToRC('B5C')).toBeNull();
+    expect(a1ToRC('Sheet1!B5')).toBeNull();
+    expect(a1ToRC('')).toBeNull();
+    expect(a1ToRC(null)).toBeNull();
+  });
+});
 
 describe('parseMultipleCells', () => {
   it('parses a single plain cell', () => {

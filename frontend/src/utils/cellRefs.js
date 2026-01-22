@@ -13,6 +13,29 @@ const TOKEN_DELIMITERS = /[,;|]|\s+and\s+/i;
 
 const stripQuotes = (value) => value.replace(/^'(.*)'$/, '$1').trim();
 
+/** 1-based column number -> Excel letters (1 -> "A", 27 -> "AA"). */
+export function colToLetter(col) {
+  let letter = '';
+  while (col > 0) {
+    const remainder = (col - 1) % 26;
+    letter = String.fromCharCode(65 + remainder) + letter;
+    col = Math.floor((col - 1) / 26);
+  }
+  return letter;
+}
+
+/** "B5" -> { row: 5, col: 2 } (1-based), or null for anything unparsable. */
+export function a1ToRC(a1) {
+  const match = /^([A-Z]+)(\d+)$/i.exec(String(a1).toUpperCase());
+  if (!match) return null;
+
+  let col = 0;
+  for (const ch of match[1]) {
+    col = col * 26 + (ch.charCodeAt(0) - 64);
+  }
+  return { row: parseInt(match[2], 10), col };
+}
+
 /**
  * Parse a cell-reference string into plain A1 cells.
  *
