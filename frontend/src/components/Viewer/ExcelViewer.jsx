@@ -1,32 +1,87 @@
 // src/components/Viewer/ExcelViewer.jsx
-import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { FixedSizeGrid as Grid } from "react-window";
+//
+// On-demand tiled Excel viewer (Phase 7). The grid is the only scroll owner:
+// its onScroll drives the two virtualized header lists imperatively (they have
+// overflow:hidden and no handlers, so no feedback loop is possible), and its
+// onItemsRendered fetches the tiles intersecting the viewport plus a one-tile
+// buffer. Sheet identity is name-based at the prop boundary (activeSheet,
+// highlightedCells, onSheetsLoaded — unchanged contract) and index-based below.
+import React, { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FixedSizeGrid as Grid, FixedSizeList as List, areEqual } from "react-window";
 import { ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Table2 } from "lucide-react";
-import { getExcelMeta } from "../../services/api";
+import { getExcelTileMeta } from "../../services/api";
 import { useExcelTiles } from "../../hooks/useExcelTiles";
+import { a1ToRC, colToLetter } from "../../utils/cellRefs";
+import { expandRange } from "../../utils/tileMath";
+import { mergeAnchorKey } from "../../utils/merges";
 
-function colToLetter(col) {
-  let letter = '';
-  while (col > 0) {
-    const remainder = (col - 1) % 26;
-    letter = String.fromCharCode(65 + remainder) + letter;
-    col = Math.floor((col - 1) / 26);
+const HEADER_SIZE = 30;
+const FOOTER_HEIGHT = 40;
+
+const headerCellClass =
+  "flex items-center justify-center bg-gray-100 border-r border-b border-gray-300 font-semibold text-gray-700";
+
+const ColHeaderCell = memo(({ index, style }) => (
+  <div style={{ ...style, fontSize: "11px" }} className={headerCellClass}>
+    {colToLetter(index + 1)}
+  </div>
+));
+
+const RowHeaderCell = memo(({ index, style }) => (
+  <div style={{ ...style, fontSize: "11px" }} className={headerCellClass}>
+    {index + 1}
+  </div>
+));
+
+// Rendered for every mounted grid cell. All inputs arrive via itemData, so
+// tile arrivals (tileVersion bumps) re-render exactly the mounted cells.
+const CellRenderer = memo(function CellRenderer({ columnIndex, rowIndex, style, data }) {
+  const { getCell, getCellState, getMergeAt, highlightedCellsSet, fontSize, rowHeight } = data;
+  const r = rowIndex + 1;
+  const c = columnIndex + 1;
+  const cellStyle = { ...style, fontSize: `${fontSize}px`, lineHeight: `${rowHeight - 4}px` };
+
+  if (getCellState(r, c) !== "loaded") {
+    return (
+      <div style={cellStyle} className="border-r border-b border-gray-300 bg-white flex items-center px-2">
+        <div className="animate-pulse bg-gray-200 rounded h-3 w-3/4" />
+      </div>
+    );
   }
-  return letter;
-}
 
-function a1ToRC(a1) {
-  const match = /^([A-Z]+)(\d+)$/i.exec(String(a1).toUpperCase());
-  if (!match) return null;
+  const cellRef = `${colToLetter(c)}${r}`;
+  const isHighlighted = highlightedCellsSet.has(cellRef);
 
-  const letters = match[1];
-  let col = 0;
-  for (const ch of letters) {
-    col = col * 26 + (ch.charCodeAt(0) - 64);
+  if (getMergeAt(r, c)) {
+    // The merge overlay draws the anchor value once across the whole rect;
+    // covered cells (anchor included) stay blank underneath it.
+    return (
+      <div
+        style={cellStyle}
+        className={`border-r border-b border-gray-300 ${isHighlighted ? "bg-yellow-200" : "bg-white"}`}
+      />
+    );
   }
 
-  return { row: parseInt(match[2], 10), col };
-}
+  const val = getCell(r, c);
+  const isNumber = val != null && !isNaN(val) && val !== "";
+  const cellClass = isNumber ? "justify-end" : "justify-start";
+
+  return (
+    <div
+      style={cellStyle}
+      className={`border-r border-b border-gray-300 flex items-center px-2 ${cellClass} ${isHighlighted
+          ? "bg-yellow-200 ring-2 ring-inset ring-blue-600 font-bold"
+          : "bg-white hover:bg-gray-50"
+        }`}
+      title={val != null ? String(val) : ""}
+    >
+      <div className="truncate w-full">
+        {val != null ? String(val) : ""}
+      </div>
+    </div>
+  );
+}, areEqual);
 
 export default function ExcelViewer({
   fileId,
@@ -37,37 +92,41 @@ export default function ExcelViewer({
   height = 600,
   width
 }) {
-  const [meta, setMeta] = useState([]);
-  const [sheet, setSheet] = useState(activeSheet || "");
+  const [meta, setMeta] = useState(null); // { tile_rows, tile_cols, sheets: [{name, rows, cols}] }
+  const [sheetIndex, setSheetIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [zoom, setZoom] = useState(100);
-  const [scrollPos, setScrollPos] = useState({ scrollLeft: 0, scrollTop: 0 });
-  const [tilesLoaded, setTilesLoaded] = useState(false);
   const [sheetScrollPos, setSheetScrollPos] = useState(0);
   const [containerWidth, setContainerWidth] = useState(1000);
 
-  const mainGridRef = useRef(null);
+  const gridRef = useRef(null);
+  const colHeaderRef = useRef(null);
+  const rowHeaderRef = useRef(null);
   const sheetContainerRef = useRef(null);
   const containerRef = useRef(null);
+  const visibleRangeRef = useRef(null); // buffered 0-based grid range, read by the merge overlay
 
   const ROW_HEIGHT = Math.round(28 * (zoom / 100));
   const COL_WIDTH = Math.round(100 * (zoom / 100));
   const FONT_SIZE = Math.round(13 * (zoom / 100));
-  const HEADER_SIZE = 30;
-  const FOOTER_HEIGHT = 40;
-  const BUFFER_ROWS = 100;
-  const BUFFER_COLS = 26;
+
+  const sheets = useMemo(() => meta?.sheets || [], [meta]);
+  const sheetName = sheets[sheetIndex]?.name || "";
 
   const dims = useMemo(() => {
-    const s = meta.find((x) => x.name === sheet);
-    return {
-      rows: (s?.rows || 1) + BUFFER_ROWS,
-      cols: (s?.cols || 1) + BUFFER_COLS
-    };
-  }, [meta, sheet]);
+    const s = sheets[sheetIndex];
+    return { rows: s?.rows || 1, cols: s?.cols || 1 };
+  }, [sheets, sheetIndex]);
 
-  const { fetchTile, getCell, tileRows, tileCols, clearCache } = useExcelTiles(fileId);
+  const { getCell, getCellState, getMergeAt, getVisibleMerges, requestRange, tileVersion } =
+    useExcelTiles({
+      documentId: fileId,
+      sheetIndex,
+      tileRows: meta?.tile_rows,
+      tileCols: meta?.tile_cols,
+      sheetDims: dims,
+    });
 
   // Auto-detect container width for responsive behavior
   useEffect(() => {
@@ -85,175 +144,164 @@ export default function ExcelViewer({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // Use provided width or auto-detected container width
   const effectiveWidth = width || containerWidth;
 
   const highlightedCellsSet = useMemo(() => {
     const set = new Set();
-
     highlightedCells.forEach(({ sheet: cellSheet, cell }) => {
-      if (cellSheet !== sheet) return;
-      const parsed = a1ToRC(cell);
-      if (!parsed) {
-        // console.warn(`[ExcelViewer] Invalid cell reference: ${cell}`);
-        return;
-      }
+      if (cellSheet !== sheetName) return;
+      if (!a1ToRC(cell)) return;
       set.add(cell.toUpperCase());
     });
-
     return set;
-  }, [highlightedCells, sheet]);
+  }, [highlightedCells, sheetName]);
 
+  // Load tile meta (also triggers the server's lazy tile build for old sessions)
   useEffect(() => {
     if (!fileId) return;
+    let cancelled = false;
 
     setLoading(true);
     setError(null);
+    setMeta(null);
+    setSheetIndex(0);
 
-    getExcelMeta(fileId)
+    getExcelTileMeta(fileId)
       .then((data) => {
-        // console.log('[ExcelViewer] Loaded meta:', data);
-        const sheets = data.sheets || [];
-        setMeta(sheets);
-
-        // Notify parent component of loaded sheets
-        if (onSheetsLoaded && sheets.length > 0) {
-          onSheetsLoaded(sheets.map(s => s.name));
+        if (cancelled) return;
+        setMeta(data);
+        if (onSheetsLoaded && data.sheets?.length > 0) {
+          onSheetsLoaded(data.sheets.map((s) => s.name));
         }
-
-        if (!sheet && sheets.length > 0) {
-          const firstSheet = activeSheet || sheets[0].name;
-          setSheet(firstSheet);
-        }
-
         setLoading(false);
       })
-      .catch((err) => {
-        // console.error("[ExcelViewer] Failed to load Excel metadata:", err);
+      .catch(() => {
+        if (cancelled) return;
         setError("Failed to load Excel file");
         setLoading(false);
       });
+
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileId]);
 
+  // activeSheet prop (a NAME, canonical casing) -> internal index
   useEffect(() => {
-    if (!activeSheet) return;
-
-    const sheetExists = meta.some(s => s.name === activeSheet);
-    if (!sheetExists) {
-      // console.warn(`[ExcelViewer] Sheet "${activeSheet}" not found in meta. Available:`, meta.map(s => s.name));
-      return;
-    }
-
-    if (sheet !== activeSheet) {
-      // console.log('[ExcelViewer] Switching to sheet:', activeSheet);
-      setSheet(activeSheet);
-      setTilesLoaded(false);
-      clearCache();
+    if (!activeSheet || !meta) return;
+    const idx = meta.sheets.findIndex((s) => s.name === activeSheet);
+    if (idx >= 0 && idx !== sheetIndex) {
+      setSheetIndex(idx);
       onSheetChange?.(activeSheet);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSheet, meta]);
 
+  // Jump to the first highlighted cell on this sheet. Public API, no data
+  // gate: the scroll fires onItemsRendered, which fetches the target's tiles;
+  // the highlight ring is coordinate-based and shows immediately.
   useEffect(() => {
-    if (!sheet || tilesLoaded || !meta.length) return;
+    if (!meta || highlightedCells.length === 0) return;
+    const target = highlightedCells.find((c) => c.sheet === sheetName);
+    if (!target) return;
+    const rc = a1ToRC(target.cell);
+    if (!rc) return;
+    gridRef.current?.scrollToItem({
+      rowIndex: Math.min(rc.row - 1, dims.rows - 1),
+      columnIndex: Math.min(rc.col - 1, dims.cols - 1),
+      align: "center",
+    });
+  }, [highlightedCells, sheetName, meta, zoom, dims]);
 
-    const preloadVisibleTiles = async () => {
-      const gridHeight = height - HEADER_SIZE - FOOTER_HEIGHT;
-      const gridWidth = effectiveWidth - HEADER_SIZE;
-      const visibleRows = Math.ceil(gridHeight / ROW_HEIGHT) + 5;
-      const visibleCols = Math.ceil(gridWidth / COL_WIDTH) + 5;
-
-      const promises = [];
-      for (let r = 0; r < Math.min(visibleRows, dims.rows); r += tileRows) {
-        for (let c = 0; c < Math.min(visibleCols, dims.cols); c += tileCols) {
-          promises.push(fetchTile(sheet, r + 1, c + 1).catch(() => null));
-        }
-      }
-
-      try {
-        await Promise.allSettled(promises);
-        setTilesLoaded(true);
-      } catch (err) {
-        // console.error('[ExcelViewer] Preload failed:', err);
-        setTilesLoaded(true);
-      }
-    };
-
-    const timer = setTimeout(preloadVisibleTiles, 100);
-    return () => clearTimeout(timer);
-  }, [sheet, height, effectiveWidth, ROW_HEIGHT, COL_WIDTH, meta, tilesLoaded]);
-
-  useEffect(() => {
-    if (highlightedCells.length === 0 || !mainGridRef.current || !tilesLoaded) return;
-
-    const cellToScroll = highlightedCells.find(c => c.sheet === sheet);
-    if (!cellToScroll) return;
-
-    const parsed = a1ToRC(cellToScroll.cell);
-    if (!parsed) return;
-
-    const { row, col } = parsed;
-    const rowIdx = row - 1;
-    const colIdx = col - 1;
-
-    if (rowIdx < 0 || rowIdx >= dims.rows || colIdx < 0 || colIdx >= dims.cols) return;
-
-    setTimeout(() => {
-      if (mainGridRef.current) {
-        try {
-          const outer = mainGridRef.current._outerRef;
-          const targetTop = rowIdx * ROW_HEIGHT - Math.max(0, (outer.clientHeight) / 2 - ROW_HEIGHT / 2);
-          const targetLeft = colIdx * COL_WIDTH - Math.max(0, (outer.clientWidth) / 2 - COL_WIDTH / 2);
-
-          mainGridRef.current.scrollTo({
-            scrollTop: Math.max(0, targetTop),
-            scrollLeft: Math.max(0, targetLeft)
-          });
-        } catch (err) {
-          // console.error('[ExcelViewer] Scroll failed:', err);
-        }
-      }
-    }, 200);
-  }, [highlightedCells, sheet, zoom, tilesLoaded]);
-
+  // One-way header sync: no state updates, so scrolling never re-renders the
+  // viewer root — each header list repaints only its own ~40 virtual items.
   const handleScroll = useCallback(({ scrollLeft, scrollTop }) => {
-    setScrollPos({ scrollLeft, scrollTop });
+    colHeaderRef.current?.scrollTo(scrollLeft);
+    rowHeaderRef.current?.scrollTo(scrollTop);
   }, []);
 
-  const Cell = useCallback(({ columnIndex, rowIndex, style }) => {
-    const r = rowIndex + 1;
-    const c = columnIndex + 1;
-    const cellRef = `${colToLetter(c)}${r}`;
+  const handleItemsRendered = useCallback(({
+    visibleRowStartIndex, visibleRowStopIndex,
+    visibleColumnStartIndex, visibleColumnStopIndex,
+  }) => {
+    const m = meta;
+    if (!m) return;
+    const buffered = expandRange(
+      {
+        rowStart: visibleRowStartIndex,
+        rowStop: visibleRowStopIndex,
+        colStart: visibleColumnStartIndex,
+        colStop: visibleColumnStopIndex,
+      },
+      m.tile_rows, m.tile_cols, dims,
+    );
+    visibleRangeRef.current = buffered;
+    requestRange(buffered);
+  }, [meta, dims, requestRange]);
 
-    const val = getCell(sheet, r, c);
-    const isHighlighted = highlightedCellsSet.has(cellRef);
+  const itemData = useMemo(() => ({
+    tileVersion, // re-renders mounted cells when a tile arrives
+    getCell,
+    getCellState,
+    getMergeAt,
+    highlightedCellsSet,
+    fontSize: FONT_SIZE,
+    rowHeight: ROW_HEIGHT,
+  }), [tileVersion, getCell, getCellState, getMergeAt, highlightedCellsSet, FONT_SIZE, ROW_HEIGHT]);
 
-    const isNumber = val != null && !isNaN(val) && val !== '';
-    const cellClass = isNumber ? 'justify-end' : 'justify-start';
-
+  // Merge overlays: one absolutely-positioned div per visible merge, deduped
+  // by anchor, drawn above the (blanked) covered cells. Stable component
+  // identity; fresh data is read from refs on every grid render.
+  const overlayCtxRef = useRef({});
+  overlayCtxRef.current = {
+    getVisibleMerges,
+    rowHeight: ROW_HEIGHT,
+    colWidth: COL_WIDTH,
+    fontSize: FONT_SIZE,
+    highlightedCellsSet,
+  };
+  const InnerWithMergeOverlays = useMemo(() => forwardRef(function Inner({ children, ...rest }, ref) {
+    const { getVisibleMerges, rowHeight, colWidth, fontSize, highlightedCellsSet } = overlayCtxRef.current;
+    const merges = getVisibleMerges(visibleRangeRef.current) || [];
     return (
-      <div
-        style={{
-          ...style,
-          fontSize: `${FONT_SIZE}px`,
-          lineHeight: `${ROW_HEIGHT - 4}px`
-        }}
-        className={`border-r border-b border-gray-300 flex items-center px-2 ${cellClass} ${isHighlighted
-            ? "bg-yellow-200 ring-2 ring-inset ring-blue-600 font-bold"
-            : "bg-white hover:bg-gray-50"
-          }`}
-        title={val != null ? String(val) : ""}
-      >
-        <div className="truncate w-full">
-          {val != null ? String(val) : ""}
-        </div>
+      <div ref={ref} {...rest}>
+        {children}
+        {merges.map((m) => {
+          const anchorRef = `${colToLetter(m[1])}${m[0]}`;
+          const isHighlighted = highlightedCellsSet.has(anchorRef);
+          return (
+            <div
+              key={mergeAnchorKey(m)}
+              style={{
+                position: "absolute",
+                top: (m[0] - 1) * rowHeight,
+                left: (m[1] - 1) * colWidth,
+                width: (m[3] - m[1] + 1) * colWidth,
+                height: (m[2] - m[0] + 1) * rowHeight,
+                fontSize: `${fontSize}px`,
+              }}
+              className={`border-r border-b border-gray-300 flex items-center px-2 ${isHighlighted
+                  ? "bg-yellow-200 ring-2 ring-inset ring-blue-600 font-bold"
+                  : "bg-white"
+                }`}
+              title={m[4] != null ? String(m[4]) : ""}
+            >
+              <div className="truncate w-full">{m[4] != null ? String(m[4]) : ""}</div>
+            </div>
+          );
+        })}
       </div>
     );
-  }, [sheet, FONT_SIZE, ROW_HEIGHT, highlightedCellsSet, getCell]);
+  }), []);
 
   const handleZoomIn = () => setZoom(Math.min(200, zoom + 10));
   const handleZoomOut = () => setZoom(Math.max(50, zoom - 10));
   const handleZoomReset = () => setZoom(100);
+
+  const selectSheet = (index) => {
+    if (index === sheetIndex) return;
+    setSheetIndex(index);
+    onSheetChange?.(sheets[index]?.name);
+  };
 
   const scrollSheetTabs = (direction) => {
     if (!sheetContainerRef.current) return;
@@ -293,6 +341,9 @@ export default function ExcelViewer({
 
   const gridHeight = height - HEADER_SIZE - FOOTER_HEIGHT;
   const gridWidth = effectiveWidth - HEADER_SIZE;
+  // Remount grid + headers on sheet/zoom change: resets scroll to the origin
+  // and flushes react-window's cached item styles.
+  const gridKey = `${sheetIndex}-${zoom}`;
 
   return (
     <div ref={containerRef} className="flex flex-col bg-white overflow-hidden w-full" style={{ height, overflow: 'hidden' }}>
@@ -347,31 +398,41 @@ export default function ExcelViewer({
       <div className="relative bg-gray-200 w-full" style={{ height: height - FOOTER_HEIGHT, overflow: 'hidden' }}>
         <div style={{ position: 'absolute', width: HEADER_SIZE, height: HEADER_SIZE, top: 0, left: 0, zIndex: 30 }} className="bg-gray-100 border-r border-b border-gray-300" />
 
-        <div style={{ position: 'absolute', top: 0, left: HEADER_SIZE, width: gridWidth, height: HEADER_SIZE, zIndex: 20, overflow: 'hidden', backgroundColor: '#f3f4f6' }}>
-          <div style={{ transform: `translateX(-${scrollPos.scrollLeft}px)`, width: dims.cols * COL_WIDTH }}>
-            <div style={{ display: 'flex' }}>
-              {Array.from({ length: dims.cols }, (_, i) => (
-                <div key={i} style={{ width: COL_WIDTH, height: HEADER_SIZE, fontSize: '11px' }} className="flex items-center justify-center bg-gray-100 border-r border-b border-gray-300 font-semibold text-gray-700 flex-shrink-0">
-                  {colToLetter(i + 1)}
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* Column letters — virtualized, scrolled imperatively by the grid */}
+        <div style={{ position: 'absolute', top: 0, left: HEADER_SIZE, width: gridWidth, height: HEADER_SIZE, zIndex: 20, backgroundColor: '#f3f4f6' }}>
+          <List
+            key={`col-${gridKey}`}
+            ref={colHeaderRef}
+            layout="horizontal"
+            height={HEADER_SIZE}
+            width={gridWidth}
+            itemCount={dims.cols}
+            itemSize={COL_WIDTH}
+            style={{ overflow: 'hidden' }}
+          >
+            {ColHeaderCell}
+          </List>
         </div>
 
-        <div style={{ position: 'absolute', top: HEADER_SIZE, left: 0, width: HEADER_SIZE, height: gridHeight, zIndex: 20, overflow: 'hidden', backgroundColor: '#f3f4f6' }}>
-          <div style={{ transform: `translateY(-${scrollPos.scrollTop}px)`, height: dims.rows * ROW_HEIGHT }}>
-            {Array.from({ length: dims.rows }, (_, i) => (
-              <div key={i} style={{ width: HEADER_SIZE, height: ROW_HEIGHT, fontSize: '11px' }} className="flex items-center justify-center bg-gray-100 border-r border-b border-gray-300 font-semibold text-gray-700">
-                {i + 1}
-              </div>
-            ))}
-          </div>
+        {/* Row numbers — virtualized, scrolled imperatively by the grid */}
+        <div style={{ position: 'absolute', top: HEADER_SIZE, left: 0, width: HEADER_SIZE, height: gridHeight, zIndex: 20, backgroundColor: '#f3f4f6' }}>
+          <List
+            key={`row-${gridKey}`}
+            ref={rowHeaderRef}
+            height={gridHeight}
+            width={HEADER_SIZE}
+            itemCount={dims.rows}
+            itemSize={ROW_HEIGHT}
+            style={{ overflow: 'hidden' }}
+          >
+            {RowHeaderCell}
+          </List>
         </div>
 
         <div style={{ position: 'absolute', top: HEADER_SIZE, left: HEADER_SIZE, width: gridWidth, height: gridHeight, zIndex: 10 }}>
           <Grid
-            ref={mainGridRef}
+            key={gridKey}
+            ref={gridRef}
             columnCount={dims.cols}
             columnWidth={COL_WIDTH}
             height={gridHeight}
@@ -379,11 +440,13 @@ export default function ExcelViewer({
             rowHeight={ROW_HEIGHT}
             width={gridWidth}
             onScroll={handleScroll}
+            onItemsRendered={handleItemsRendered}
             overscanRowCount={5}
-            overscanColumnCount={5}
-            itemKey={({ columnIndex, rowIndex }) => `${sheet}-${rowIndex}-${columnIndex}`}
+            overscanColumnCount={3}
+            itemData={itemData}
+            innerElementType={InnerWithMergeOverlays}
           >
-            {Cell}
+            {CellRenderer}
           </Grid>
         </div>
       </div>
@@ -423,16 +486,11 @@ export default function ExcelViewer({
               overflowY: 'hidden'
             }}
           >
-            {meta.map((s) => (
+            {sheets.map((s, index) => (
               <button
                 key={s.name}
-                onClick={() => {
-                  setSheet(s.name);
-                  setTilesLoaded(false);
-                  clearCache();
-                  onSheetChange?.(s.name);
-                }}
-                className={`px-4 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 rounded-md ${s.name === sheet
+                onClick={() => selectSheet(index)}
+                className={`px-4 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 rounded-md ${index === sheetIndex
                     ? "bg-blue-600 text-white font-semibold shadow-md"
                     : "bg-white text-gray-700 hover:bg-gray-100 hover:text-gray-900 border border-gray-200"
                   }`}

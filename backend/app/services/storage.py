@@ -108,3 +108,23 @@ def preview_dir(session_id: str) -> Path:
 def preview_page_path(session_id: str, page: int) -> Path:
     """Path of one rendered preview page (1-based)."""
     return preview_dir(session_id) / f"page_{page}.png"
+
+
+def tiles_dir(session_id: str, document_id: str) -> Path:
+    """Where the Excel viewer tiles for one document live.
+
+    Keyed by document_id (not just sheet index) because a session may hold
+    several Excel documents. Segments are DB-issued UUIDs, never user input.
+    """
+    return session_dir(session_id) / "tiles" / document_id
+
+
+def tile_meta_path(session_id: str, document_id: str) -> Path:
+    """meta.json for one document's tiles; written last, so its presence
+    means the tile set is complete."""
+    return tiles_dir(session_id, document_id) / "meta.json"
+
+
+def tile_path(session_id: str, document_id: str, sheet_index: int, tr: int, tc: int) -> Path:
+    """Path of one 100x50 tile (absent file = empty tile)."""
+    return tiles_dir(session_id, document_id) / str(sheet_index) / f"{tr}_{tc}.json"

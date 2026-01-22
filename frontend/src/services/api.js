@@ -55,7 +55,13 @@ class EnhancedApiService {
         return response.data;
       },
       async (error) => {
-        // Network / CORS / aborted requests won't have response
+        // Aborted requests (AbortController) keep their CanceledError identity
+        // so callers (tile fetching) can tell an abort from a real failure.
+        if (axios.isCancel(error)) {
+          throw error;
+        }
+
+        // Network / CORS errors won't have response
         const { response, config } = error || {};
         const status = response?.status;
         const data = response?.data;
@@ -188,23 +194,16 @@ class EnhancedApiService {
     return response;
   }
 
-  async getExcelMeta(fileId) {
-    const response = await this.client.get(`/excel/meta`, {
-      params: { file_id: fileId }
-    });
+  // Excel viewer (tile-based, Phase 7)
+  async getExcelTileMeta(documentId) {
+    const response = await this.client.get(`/excel/${documentId}/meta`);
     return response;
   }
 
-  async getExcelPage({ fileId, sheet, r0, r1, c0, c1 }) {
-    const response = await this.client.get(`/excel/page`, {
-      params: {
-        file_id: fileId,
-        sheet,
-        r0,
-        r1,
-        c0,
-        c1
-      }
+  async getExcelTile(documentId, { sheet, tr, tc }, signal) {
+    const response = await this.client.get(`/excel/${documentId}/tile`, {
+      params: { sheet, tr, tc },
+      signal,
     });
     return response;
   }
@@ -258,11 +257,11 @@ const enhancedApiService = apiService;
 export { apiService, enhancedApiService };
 export default apiService;
 
-export async function getExcelMeta(fileId) {
-  return apiService.getExcelMeta(fileId);
+export async function getExcelTileMeta(documentId) {
+  return apiService.getExcelTileMeta(documentId);
 }
 
-export async function getExcelPage(params) {
-  return apiService.getExcelPage(params);
+export async function getExcelTile(documentId, coords, signal) {
+  return apiService.getExcelTile(documentId, coords, signal);
 }
 
