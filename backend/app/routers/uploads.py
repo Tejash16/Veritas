@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User
 from app.db.session import get_db
+from app.services.retention import enforce_retention
 from app.services.storage import UploadRejected, save_upload
 
 logger = structlog.get_logger()
@@ -99,6 +100,14 @@ async def upload_documents_enhanced(
         "totals": {"files": len(files), "size": total_size},
     }
     db.commit()
+
+    # The session count only grows here, so retention runs synchronously after
+    # the commit. A retention failure must not fail the successful upload.
+    try:
+        enforce_retention(db, current_user.id)
+    except Exception:
+        db.rollback()
+        logger.exception("retention_failed", session_id=session_id)
 
     logger.info("upload_completed", session_id=session_id, file_count=len(uploaded_documents))
 

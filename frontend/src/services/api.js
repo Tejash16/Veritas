@@ -233,6 +233,22 @@ class EnhancedApiService {
     });
     return blob;
   }
+
+  // Session history
+  async getSessions() {
+    const response = await this.client.get('/sessions');
+    return response;
+  }
+
+  async getSession(sessionId) {
+    const response = await this.client.get(`/sessions/${sessionId}`);
+    return response;
+  }
+
+  async deleteSession(sessionId) {
+    const response = await this.client.delete(`/sessions/${sessionId}`);
+    return response;
+  }
 }
 
 // Export both names for backward compatibility

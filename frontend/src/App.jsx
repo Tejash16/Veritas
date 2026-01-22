@@ -10,6 +10,7 @@ import InteractiveValidation from './components/Validation/InteractiveValidation
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
 import ChangePasswordPage from './components/Auth/ChangePasswordPage.jsx';
 import AdminUsersPage from './components/Admin/AdminUsersPage.jsx';
+import HistoryPage from './components/History/HistoryPage.jsx';
 import { authService } from './services/auth';
 import LoginForm from './components/Common/LoginForm.jsx';
 import './App.css';
@@ -185,6 +186,7 @@ function App() {
               <Routes>
                 <Route path="/" element={<Navigate to="/upload" replace />} />
                 <Route path="/upload" element={<EnhancedFileUpload />} />
+                <Route path="/history" element={<HistoryPage />} />
                 <Route path="/validation/:sessionId" element={<InteractiveValidation />} />
                 <Route path="/audit/:sessionId" element={<AuditDashboard />} />
                 <Route
