@@ -85,7 +85,8 @@ const DiscrepancyList = ({ discrepancies = [] }) => {
     .sort((a, b) => {
       switch (sortBy) {
         case 'confidence':
-          return (b.confidence_score || 0) - (a.confidence_score || 0);
+          // Backend field is `confidence` (also rendered below) — not confidence_score
+          return (b.confidence || 0) - (a.confidence || 0);
         case 'slide':
           return (a.pdf_slide || 0) - (b.pdf_slide || 0);
         case 'status':

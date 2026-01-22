@@ -11,10 +11,12 @@ import {
   BarElement,
   Title
 } from 'chart.js';
-import { AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle, XCircle, History } from 'lucide-react';
 
 import DiscrepancyList from './DiscrepancyList';
 import Preview from './Preview';
+import LoadingSpinner from '../Common/LoadingSpinner';
+import apiService from '../../services/api';
 ChartJS.register(
   ArcElement,
   Tooltip,
@@ -28,16 +30,51 @@ ChartJS.register(
 const AuditDashboard = () => {
   const { sessionId } = useParams();
   const location = useLocation();
-  
+  const navigate = useNavigate();
+
   const [auditResults, setAuditResults] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [selectedTab, setSelectedTab] = useState('overview');
 
   useEffect(() => {
+    // Fast path: results handed over by InteractiveValidation via router state.
+    // Refresh / deep-link / history-reopen has no state — fetch from the API.
     if (location.state?.auditResults) {
       setAuditResults(location.state.auditResults);
-      // console.log('[Audit Dashboard] Received audit results:', auditResults);
+      setLoading(false);
+      return;
     }
-  }, [location.state]);
+
+    let cancelled = false;
+    const loadResults = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const results = await apiService.getAuditResults(sessionId);
+        if (cancelled) return;
+        if (results.audit_results) {
+          setAuditResults(results.audit_results);
+        } else if (results.status === 'failed') {
+          setError('This audit failed before producing results.');
+        } else {
+          setError('This audit has not finished yet — results will be available once it completes.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || 'Failed to load audit results');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    loadResults();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, location.state]);
 
   const generateReportData = () => {
     if (!auditResults) return null;
@@ -47,10 +84,10 @@ const AuditDashboard = () => {
       datasets: [
         {
           data: [
-            auditResults.summary.matched,
-            auditResults.summary.mismatched,
-            auditResults.summary.formatting_errors,
-            auditResults.summary.unverifiable
+            auditResults.summary?.matched ?? 0,
+            auditResults.summary?.mismatched ?? 0,
+            auditResults.summary?.formatting_errors ?? 0,
+            auditResults.summary?.unverifiable ?? 0
           ],
           backgroundColor: [
             '#10B981', // Green
@@ -67,10 +104,35 @@ const AuditDashboard = () => {
     return { pieData };
   };
 
-  if (!auditResults) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center min-h-96">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+        <LoadingSpinner size="lg" text="Loading audit results..." />
+      </div>
+    );
+  }
+
+  if (error || !auditResults) {
+    return (
+      <div className="flex items-center justify-center min-h-96 px-4">
+        <div className="text-center max-w-md bg-white border border-gray-200 rounded-xl shadow-sm p-8">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-red-50 rounded-xl mb-4">
+            <XCircle className="h-8 w-8 text-red-600" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 mb-2">
+            Unable to Load Audit Results
+          </h2>
+          <p className="text-sm text-gray-600 mb-6">
+            {error || 'No audit results are available for this session.'}
+          </p>
+          <button
+            onClick={() => navigate('/history')}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-all duration-200 active:scale-[0.98]"
+          >
+            <History className="w-[18px] h-[18px]" />
+            Back to History
+          </button>
+        </div>
       </div>
     );
   }
@@ -103,7 +165,7 @@ const AuditDashboard = () => {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-600 mb-1">Matched Values</p>
                 <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary.matched}
+                  {auditResults.summary?.matched ?? 0}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">Successfully validated</p>
               </div>
@@ -119,7 +181,7 @@ const AuditDashboard = () => {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-600 mb-1">Mismatched Values</p>
                 <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary.mismatched}
+                  {auditResults.summary?.mismatched ?? 0}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">Require attention</p>
               </div>
@@ -135,7 +197,7 @@ const AuditDashboard = () => {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-600 mb-1">Unverified Values</p>
                 <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary.unverifiable}
+                  {auditResults.summary?.unverifiable ?? 0}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">Could not validate</p>
               </div>

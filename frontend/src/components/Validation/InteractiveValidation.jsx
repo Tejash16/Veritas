@@ -24,6 +24,7 @@ const ComprehensiveValidation = () => {
   const [pdfValues, setPdfValues] = useState([]);
   const [excelValues, setExcelValues] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [startingAudit, setStartingAudit] = useState(false);
 
   // Polling state
@@ -210,12 +211,15 @@ const ComprehensiveValidation = () => {
       const data = await apiService.getValidationData(sessionId);
       // console.log('[Comprehensive] Validation data loaded:', data);
 
+      setLoadError(null);
       setValidationData(data);
       setPdfValues(data.pdf_values || []);
       setExcelValues(data.excel_values || 0);
 
     } catch (error) {
-      // console.error('[Comprehensive] Failed to load validation data:', error);
+      // 404 = session deleted (retention) or not yet processed; keep the
+      // status so the empty state can say something accurate
+      setLoadError(error);
       toast.error('Failed to load validation data: ' + error.message);
     } finally {
       setLoading(false);
@@ -516,14 +520,29 @@ const ComprehensiveValidation = () => {
   }
 
   if (!validationData) {
+    const notFound = loadError?.status === 404;
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
         <div className="text-center max-w-md bg-white border border-gray-200 rounded-lg p-12 shadow-sm">
           <div className="inline-flex items-center justify-center w-16 h-16 bg-yellow-50 rounded-lg mb-6">
             <AlertTriangle className="h-8 w-8 text-yellow-600" />
           </div>
-          <h3 className="text-lg font-semibold text-gray-900 mb-3">No Validation Data Available</h3>
-          <p className="text-sm text-gray-600 leading-relaxed">Please upload and process documents to begin validation.</p>
+          <h3 className="text-lg font-semibold text-gray-900 mb-3">
+            {loadError && !notFound ? 'Failed to Load Validation Data' : 'No Validation Data Available'}
+          </h3>
+          <p className="text-sm text-gray-600 leading-relaxed mb-6">
+            {notFound
+              ? 'This session no longer exists or has not been processed yet — it may have been removed by the 10-session retention policy.'
+              : loadError
+                ? loadError.message
+                : 'Please upload and process documents to begin validation.'}
+          </p>
+          <button
+            onClick={() => navigate('/history')}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-all duration-200 active:scale-[0.98]"
+          >
+            Back to History
+          </button>
         </div>
       </div>
     );

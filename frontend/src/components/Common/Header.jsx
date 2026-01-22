@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, User, Upload, Users } from 'lucide-react';
+import { LogOut, User, Upload, Users, History } from 'lucide-react';
 
 const Header = ({ user, onLogout }) => {
   const navigate = useNavigate();
@@ -8,6 +8,7 @@ const Header = ({ user, onLogout }) => {
 
   const navigationItems = [
     { path: '/upload', label: 'Upload', icon: Upload },
+    { path: '/history', label: 'History', icon: History },
     ...(user?.role === 'admin' ? [{ path: '/admin/users', label: 'Users', icon: Users }] : []),
   ];
 

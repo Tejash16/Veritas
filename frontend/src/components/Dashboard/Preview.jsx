@@ -3,11 +3,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, XCircle, FileText, Table2, TrendingUp, Search } from 'lucide-react';
 import ExcelViewer from '../Viewer/ExcelViewer';
 import { enhancedApiService } from '../../services/api';
+import { parseMultipleCells, parseMultipleSheets } from '../../utils/cellRefs';
 
 const Preview = ({ preview, sessionId }) => {
   const [active, setActive] = useState(null);
   const [excelFileId, setExcelFileId] = useState(null);
-  const [uploadSessionId, setUploadSessionId] = useState(null);
   const [availableSheets, setAvailableSheets] = useState([]);
   const [defaultSheet, setDefaultSheet] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -28,68 +28,6 @@ const Preview = ({ preview, sessionId }) => {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  const parseMultipleCells = (cellRef) => {
-    if (!cellRef || typeof cellRef !== 'string') return { validCells: [], allCells: [], hasInvalidFormat: false };
-
-    // Split by common delimiters: comma, semicolon, pipe, or "and"
-    const cells = cellRef
-      .split(/[,!|]|\s+and\s+/i)
-      .map(c => c.trim())
-      .filter(c => c.length > 0);
-
-    const cellPattern = /^[A-Z]+\d+$/i;
-    const validCells = cells.filter(cell => cellPattern.test(cell));
-    const hasInvalidFormat = validCells.length !== cells.length;
-
-    if (hasInvalidFormat) {
-      const invalid = cells.filter(cell => !cellPattern.test(cell));
-      console.warn('[Preview] Invalid cell references found:', invalid, 'from:', cellRef);
-    }
-
-    return {
-      validCells,
-      allCells: cells,
-      hasInvalidFormat
-    };
-  };
-
-  const parseMultipleSheets = (sheetName) => {
-    if (!sheetName || typeof sheetName !== 'string') {
-      return { sheets: [], hasMultipleSheets: false, allValid: false };
-    }
-
-    // Split by common delimiters: comma, exclamation mark, pipe, or "and"
-    const sheets = sheetName
-      .split(/$^/)
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
-
-    const hasMultipleSheets = sheets.length > 1;
-
-    // Check if at least one sheet is valid
-    const validSheets = sheets.filter(sheet =>
-      availableSheets.some(s => s.toLowerCase() === sheet.toLowerCase())
-    );
-
-    const allValid = validSheets.length === sheets.length && sheets.length > 0;
-    const someValid = validSheets.length > 0;
-
-    return {
-      sheets,
-      validSheets,
-      hasMultipleSheets,
-      allValid,
-      someValid
-    };
-  };
-
-  const isValidSheet = (sheetName) => {
-    if (!sheetName) return false;
-    return availableSheets.some(s =>
-      s.toLowerCase() === sheetName.toLowerCase()
-    );
-  };
 
   const transformedValues = React.useMemo(() => {
     if (!preview || !Array.isArray(preview)) {
@@ -123,9 +61,13 @@ const Preview = ({ preview, sessionId }) => {
         const rawSheetName = excelMatch.Source_Sheet || '';
         const rawCellRef = excelMatch.Excel_Cell_used_for_match || '';
 
-        // Parse sheets and cells
-        const sheetInfo = parseMultipleSheets(rawSheetName);
+        // Parse cells first: a qualified ref ("Sheet1!B5") can carry the sheet
+        // when Source_Sheet is empty.
         const cellInfo = parseMultipleCells(rawCellRef);
+        const sheetInfo = parseMultipleSheets(
+          rawSheetName || cellInfo.embeddedSheets,
+          availableSheets
+        );
 
         // Determine if this item can be clicked (all data is valid)
         const canHighlight =
@@ -134,7 +76,8 @@ const Preview = ({ preview, sessionId }) => {
           cellInfo.validCells.length > 0 &&
           !cellInfo.hasInvalidFormat;
 
-        // Use the first valid sheet for highlighting, or the first sheet if none are valid
+        // Highlight with the canonical sheet name (the viewer compares exactly),
+        // falling back to the raw text for display when no sheet matched
         const primarySheet = sheetInfo.validSheets.length > 0
           ? sheetInfo.validSheets[0]
           : (sheetInfo.sheets.length > 0 ? sheetInfo.sheets[0] : '');
@@ -189,12 +132,6 @@ const Preview = ({ preview, sessionId }) => {
         // Get audit results with Excel file information included
         const auditResults = await enhancedApiService.getAuditResults(sessionId);
 
-        // Extract upload session ID
-        const uploadSessionIdFromAudit = auditResults.upload_session_id;
-        if (uploadSessionIdFromAudit) {
-          setUploadSessionId(uploadSessionIdFromAudit);
-        }
-
         // Set Excel file ID directly from audit results
         // Sheet metadata will be loaded by ExcelViewer component
         if (auditResults.excel_file_id) {
@@ -222,20 +159,6 @@ const Preview = ({ preview, sessionId }) => {
     setDefaultSheet(prevSheet => prevSheet || (sheets.length > 0 ? sheets[0] : null));
   }, []);
 
-  const getStatusClass = (status) => {
-    const statusLower = status?.toLowerCase();
-    switch (statusLower) {
-      case 'matched':
-        return 'bg-green-100 text-green-700 border-green-300';
-      case 'mismatched':
-        return 'bg-red-100 text-red-700 border-red-300';
-      case 'unverifiable':
-        return 'bg-yellow-100 text-yellow-700 border-yellow-300';
-      default:
-        return 'bg-gray-100 text-gray-700 border-gray-300';
-    }
-  };
-
   // Get unique page numbers for filter dropdown
   const uniquePages = React.useMemo(() => {
     const pages = new Set();
@@ -256,8 +179,11 @@ const Preview = ({ preview, sessionId }) => {
     });
   }, [transformedValues, statusFilter, pageFilter]);
 
-  const matchedCount = transformedValues.filter(v => v.status === 'matched').length;
-  const mismatchedCount = transformedValues.filter(v => v.status === 'mismatched').length;
+  // Stable identity: ExcelViewer's scroll/highlight effects depend on this array
+  const highlightedCellsToShow = React.useMemo(
+    () => (active ? active.cells.map(cell => ({ sheet: active.sheet, cell })) : []),
+    [active]
+  );
 
   const handleValueClick = (value) => {
     if (!value.canHighlight) {
@@ -319,10 +245,6 @@ const Preview = ({ preview, sessionId }) => {
 
   // Determine which sheet to show in Excel
   const activeSheetToShow = active?.sheet || defaultSheet;
-  const highlightedCellsToShow = active ? active.cells.map(cell => ({
-    sheet: active.sheet,
-    cell: cell
-  })) : [];
 
   return (
     <div className="space-y-6">
