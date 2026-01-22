@@ -1,4 +1,4 @@
-"""Phase 1 smoke tests — run fully offline (no Gemini key required)."""
+"""Phase 1 smoke tests — run fully offline (no GCP/Vertex configuration required)."""
 
 import os
 from pathlib import Path
@@ -21,7 +21,7 @@ def test_health_without_ai_key(client):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "healthy"
-    assert body["ai_enabled"] is False  # no GOOGLE_API_KEY in the test env
+    assert body["ai_enabled"] is False  # no GCP_PROJECT in the test env
 
 
 # ---- Auth -------------------------------------------------------------------

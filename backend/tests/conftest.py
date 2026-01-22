@@ -33,9 +33,10 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
 os.environ["MAX_UPLOAD_MB"] = "1"  # keeps the oversize test cheap (~1.1 MB payload)
 os.environ["CORS_ORIGINS"] = ""
-# Empty string overrides any key in backend/.env (env vars beat env_file):
-# proves the app boots without an AI key
-os.environ["GOOGLE_API_KEY"] = ""
+# Empty string overrides any value in backend/.env (env vars beat env_file):
+# proves the app boots without any GCP/Vertex configuration
+os.environ["GCP_PROJECT"] = ""
+os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = ""
 
 
 def _recreate_test_database() -> None:
