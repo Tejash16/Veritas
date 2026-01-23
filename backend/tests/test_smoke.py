@@ -106,16 +106,21 @@ def test_uploads_static_mount_removed(client):
     assert client.get("/uploads/anything.pdf").status_code == 404
 
 
-# ---- Excel viewer -----------------------------------------------------------
+# ---- Excel viewer (tile endpoints, Phase 7) ---------------------------------
 
 def test_excel_meta_requires_auth(client):
-    assert client.get("/api/excel/meta", params={"file_id": "abc"}).status_code == 403
+    assert client.get("/api/excel/abc/meta").status_code == 403
+
+
+def test_excel_tile_requires_auth(client):
+    response = client.get("/api/excel/abc/tile", params={"sheet": 0, "tr": 0, "tc": 0})
+    assert response.status_code == 403
 
 
 def test_excel_meta_traversal_is_dead(client, demo_token):
+    # Encoded traversal in the path segment dies on uuid_or_none, never touches disk
     response = client.get(
-        "/api/excel/meta",
-        params={"file_id": "../../app/main.py"},
+        "/api/excel/..%2F..%2Fapp%2Fmain.py/meta",
         headers=_auth(demo_token),
     )
     assert response.status_code == 404
@@ -123,8 +128,7 @@ def test_excel_meta_traversal_is_dead(client, demo_token):
 
 def test_excel_meta_unknown_id(client, demo_token):
     response = client.get(
-        "/api/excel/meta",
-        params={"file_id": "00000000-0000-0000-0000-000000000000"},
+        "/api/excel/00000000-0000-0000-0000-000000000000/meta",
         headers=_auth(demo_token),
     )
     assert response.status_code == 404
@@ -135,44 +139,63 @@ def _excel_file_id(uploaded_session):
 
 
 def test_excel_meta_real_file(client, demo_token, uploaded_session):
+    # The fixture session never ran a processing job, so this also proves the
+    # lazy tile-build fallback for pre-Phase-7 sessions.
     response = client.get(
-        "/api/excel/meta",
-        params={"file_id": _excel_file_id(uploaded_session)},
+        f"/api/excel/{_excel_file_id(uploaded_session)}/meta",
         headers=_auth(demo_token),
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["sheets"][0]["name"] == "Sheet1"
+    assert body["tile_rows"] == 100
+    assert body["tile_cols"] == 50
+    assert body["sheets"][0] == {"name": "Sheet1", "rows": 2, "cols": 2}
 
 
-def test_excel_page_frontend_tile_size(client, demo_token, uploaded_session):
-    # The current frontend requests 1250x250 tiles — must stay under the cap
+def test_excel_tile_values(client, demo_token, uploaded_session):
     response = client.get(
-        "/api/excel/page",
-        params={"file_id": _excel_file_id(uploaded_session), "sheet": "Sheet1",
-                "r0": 1, "r1": 1250, "c0": 1, "c1": 250},
+        f"/api/excel/{_excel_file_id(uploaded_session)}/tile",
+        params={"sheet": 0, "tr": 0, "tc": 0},
         headers=_auth(demo_token),
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["data"][1][1] == 1234  # B2 clamped into the tile
+    assert body["values"][1][1] == 1234  # B2
+    assert body["merges"] == []
 
 
-def test_excel_page_range_cap(client, demo_token, uploaded_session):
+def test_excel_tile_absent_is_empty(client, demo_token, uploaded_session):
     response = client.get(
-        "/api/excel/page",
-        params={"file_id": _excel_file_id(uploaded_session), "sheet": "Sheet1",
-                "r0": 1, "r1": 10_000, "c0": 1, "c1": 100},  # 1,000,000 cells
+        f"/api/excel/{_excel_file_id(uploaded_session)}/tile",
+        params={"sheet": 0, "tr": 5, "tc": 5},
         headers=_auth(demo_token),
     )
-    assert response.status_code == 400
+    assert response.status_code == 200
+    assert response.json() == {"values": [], "merges": []}
+
+
+def test_excel_tile_bad_sheet(client, demo_token, uploaded_session):
+    response = client.get(
+        f"/api/excel/{_excel_file_id(uploaded_session)}/tile",
+        params={"sheet": 9, "tr": 0, "tc": 0},
+        headers=_auth(demo_token),
+    )
+    assert response.status_code == 404
+
+
+def test_excel_tile_negative_coord(client, demo_token, uploaded_session):
+    response = client.get(
+        f"/api/excel/{_excel_file_id(uploaded_session)}/tile",
+        params={"sheet": 0, "tr": -1, "tc": 0},
+        headers=_auth(demo_token),
+    )
+    assert response.status_code == 422
 
 
 def test_excel_meta_ownership(client, admin_token, uploaded_session):
     # admin does not own demo's document -> 404, no existence leak
     response = client.get(
-        "/api/excel/meta",
-        params={"file_id": _excel_file_id(uploaded_session)},
+        f"/api/excel/{_excel_file_id(uploaded_session)}/meta",
         headers=_auth(admin_token),
     )
     assert response.status_code == 404
