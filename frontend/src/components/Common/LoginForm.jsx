@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { User, Lock, Eye, EyeOff, CheckCircle2, Loader } from 'lucide-react';
+import { User, Lock } from 'lucide-react';
+import { Input } from '../ui/Input';
+import Button from '../ui/Button';
+import { BRAND } from '../../config/branding.js';
 
+// `error` stays in the prop contract; auth failures surface as toasts upstream.
+// eslint-disable-next-line no-unused-vars
 const LoginForm = ({ onLogin, loading, error }) => {
   const [credentials, setCredentials] = useState({ username: '', password: '' });
   const [submitting, setSubmitting] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
   const [touched, setTouched] = useState({});
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -90,16 +94,9 @@ const LoginForm = ({ onLogin, loading, error }) => {
     }
   };
 
-  const togglePasswordVisibility = () => {
-    setShowPassword(!showPassword);
-  };
-
-  const getInputStatus = (fieldName) => {
-    if (!touched[fieldName] && !isSubmitted) return '';
-    if (validationErrors[fieldName]) return 'error';
-    if (credentials[fieldName] && !validationErrors[fieldName]) return 'success';
-    return '';
-  };
+  // Field errors show only after the field is touched or the form submitted.
+  const fieldError = (name) =>
+    (touched[name] || isSubmitted) ? validationErrors[name] : undefined;
 
   return (
     <div className="w-full max-w-[420px]">
@@ -113,118 +110,46 @@ const LoginForm = ({ onLogin, loading, error }) => {
         </p>
       </div>
 
-
       {/* Form */}
       <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Username Input */}
-        <div>
-          <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-2">
-            Username
-          </label>
-          <div className={`relative flex items-center bg-white border-[1.5px] rounded-lg transition-all duration-200
-            ${validationErrors.username && (touched.username || isSubmitted)
-              ? 'border-red-500 bg-red-50'
-              : credentials.username && !validationErrors.username
-                ? 'border-green-500'
-                : 'border-gray-300 hover:border-gray-400 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-100'
-            }`}
-          >
-            <User className={`absolute left-3.5 w-[18px] h-[18px] transition-colors duration-200
-              ${validationErrors.username && (touched.username || isSubmitted)
-                ? 'text-red-500'
-                : credentials.username && !validationErrors.username
-                  ? 'text-green-500'
-                  : 'text-gray-500'
-              }`}
-            />
-            <input
-              type="text"
-              id="username"
-              name="username"
-              placeholder="Enter your username"
-              className="w-full pl-11 pr-4 py-3 bg-transparent border-none text-gray-900 text-sm placeholder:text-gray-400 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-              value={credentials.username}
-              onChange={handleInputChange}
-              onBlur={handleInputBlur}
-              disabled={loading || submitting}
-              autoComplete="username"
-            />
-            {getInputStatus('username') === 'success' && (
-              <CheckCircle2 className="absolute right-3.5 w-[18px] h-[18px] text-green-500" />
-            )}
-          </div>
-          {validationErrors.username && (touched.username || isSubmitted) && (
-            <p className="mt-1.5 text-xs font-medium text-red-600">{validationErrors.username}</p>
-          )}
-        </div>
-
-        {/* Password Input */}
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
-            Password
-          </label>
-          <div className={`relative flex items-center bg-white border-[1.5px] rounded-lg transition-all duration-200
-            ${validationErrors.password && (touched.password || isSubmitted)
-              ? 'border-red-500 bg-red-50'
-              : credentials.password && !validationErrors.password
-                ? 'border-green-500'
-                : 'border-gray-300 hover:border-gray-400 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-100'
-            }`}
-          >
-            <Lock className={`absolute left-3.5 w-[18px] h-[18px] transition-colors duration-200
-              ${validationErrors.password && (touched.password || isSubmitted)
-                ? 'text-red-500'
-                : credentials.password && !validationErrors.password
-                  ? 'text-green-500'
-                  : 'text-gray-500'
-              }`}
-            />
-            <input
-              type={showPassword ? 'text' : 'password'}
-              id="password"
-              name="password"
-              placeholder="Enter your password"
-              className="w-full pl-11 pr-12 py-3 bg-transparent border-none text-gray-900 text-sm placeholder:text-gray-400 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-              value={credentials.password}
-              onChange={handleInputChange}
-              onBlur={handleInputBlur}
-              disabled={loading || submitting}
-              autoComplete="current-password"
-            />
-            <button
-              type="button"
-              className="absolute right-3 p-1.5 hover:bg-gray-100 rounded-md transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={togglePasswordVisibility}
-              disabled={loading || submitting}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? (
-                <EyeOff className="w-[18px] h-[18px] text-gray-600" />
-              ) : (
-                <Eye className="w-[18px] h-[18px] text-gray-600" />
-              )}
-            </button>
-          </div>
-          {validationErrors.password && (touched.password || isSubmitted) && (
-            <p className="mt-1.5 text-xs font-medium text-red-600">{validationErrors.password}</p>
-          )}
-        </div>
-
-        {/* Submit Button */}
-        <button
-          type="submit"
-          className="w-full mt-6 px-6 py-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm font-semibold rounded-lg transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+        <Input
+          id="username"
+          name="username"
+          label="Username"
+          icon={User}
+          placeholder="Enter your username"
+          value={credentials.username}
+          onChange={handleInputChange}
+          onBlur={handleInputBlur}
+          error={fieldError('username')}
           disabled={loading || submitting}
+          autoComplete="username"
+        />
+
+        <Input
+          id="password"
+          name="password"
+          label="Password"
+          type="password"
+          icon={Lock}
+          placeholder="Enter your password"
+          value={credentials.password}
+          onChange={handleInputChange}
+          onBlur={handleInputBlur}
+          error={fieldError('password')}
+          disabled={loading || submitting}
+          autoComplete="current-password"
+        />
+
+        <Button
+          type="submit"
+          fullWidth
+          size="lg"
+          loading={loading || submitting}
+          className="mt-6"
         >
-          {submitting ? (
-            <>
-              <Loader className="w-[18px] h-[18px] animate-spin" />
-              <span>Signing in...</span>
-            </>
-          ) : (
-            <span>Sign in</span>
-          )}
-        </button>
+          {submitting ? 'Signing in...' : 'Sign in'}
+        </Button>
       </form>
 
       {/* Footer */}
@@ -232,15 +157,15 @@ const LoginForm = ({ onLogin, loading, error }) => {
         <p className="text-sm text-gray-600">
           Powered by{' '}
           <a
-            href="https://docrack.ai"
-            className="text-blue-600 font-semibold hover:text-blue-700 hover:underline transition-colors duration-200"
+            href={BRAND.companyUrl}
+            className="text-brand-600 font-semibold hover:text-brand-700 hover:underline transition-colors duration-200"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Orbicle Labs
+            {BRAND.companyShort}
           </a>
         </p>
-        <p className="text-xs text-gray-500 mt-2">Secure • Compliant • Trusted by Enterprises</p>
+        <p className="text-xs text-gray-500 mt-2">{BRAND.securityNote}</p>
       </div>
     </div>
   );
