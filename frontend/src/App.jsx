@@ -13,7 +13,6 @@ import AdminUsersPage from './components/Admin/AdminUsersPage.jsx';
 import HistoryPage from './components/History/HistoryPage.jsx';
 import { authService } from './services/auth';
 import LoginForm from './components/Common/LoginForm.jsx';
-import './App.css';
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
