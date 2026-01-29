@@ -1,48 +1,12 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'react-hot-toast';
-import { Lock, Eye, EyeOff, Loader, ShieldAlert, KeyRound } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Lock, ShieldAlert, KeyRound } from 'lucide-react';
 import { authService } from '../../services/auth';
-
-const PasswordField = ({ id, label, value, onChange, error, disabled, autoComplete }) => {
-  const [show, setShow] = useState(false);
-
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-gray-700 mb-2">
-        {label}
-      </label>
-      <div
-        className={`relative flex items-center bg-white border-[1.5px] rounded-lg transition-all duration-200
-          ${error
-            ? 'border-red-500 bg-red-50'
-            : 'border-gray-300 hover:border-gray-400 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-100'
-          }`}
-      >
-        <Lock className="absolute left-3.5 w-[18px] h-[18px] text-gray-400" />
-        <input
-          id={id}
-          type={show ? 'text' : 'password'}
-          value={value}
-          onChange={onChange}
-          disabled={disabled}
-          autoComplete={autoComplete}
-          className="w-full pl-11 pr-12 py-3 bg-transparent border-none text-gray-900 text-sm placeholder:text-gray-400 focus:outline-none disabled:opacity-50"
-        />
-        <button
-          type="button"
-          onClick={() => setShow((s) => !s)}
-          className="absolute right-3 p-1.5 hover:bg-gray-100 rounded-md text-gray-400"
-          aria-label={show ? 'Hide password' : 'Show password'}
-          tabIndex={-1}
-        >
-          {show ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
-        </button>
-      </div>
-      {error && <p className="mt-1.5 text-xs font-medium text-red-600">{error}</p>}
-    </div>
-  );
-};
+import { Input } from '../ui/Input';
+import Button from '../ui/Button';
+import Card from '../ui/Card';
+import PageHeader from '../ui/PageHeader';
 
 const ChangePasswordPage = ({ onSuccess, forced = false }) => {
   const navigate = useNavigate();
@@ -80,93 +44,111 @@ const ChangePasswordPage = ({ onSuccess, forced = false }) => {
       onSuccess?.(tokenPair);
       navigate('/upload', { replace: true });
     } catch (error) {
-      toast.error(error.message || 'Failed to change password');
+      toast.error(error.message || 'Password change failed');
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <div className="flex items-center justify-center px-4 py-8 sm:py-16">
-      <div className="w-full max-w-[420px] bg-white border border-gray-200 rounded-xl shadow-sm p-6 sm:p-8">
-        <div className="flex items-center gap-3 mb-2">
-          <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center">
-            <KeyRound className="w-5 h-5 text-blue-600" />
-          </div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">
-            Change Password
-          </h1>
-        </div>
+  const form = (
+    <form onSubmit={handleSubmit} className="space-y-5">
+      <Input
+        id="current-password"
+        type="password"
+        label="Current password"
+        icon={Lock}
+        value={currentPassword}
+        onChange={(e) => setCurrentPassword(e.target.value)}
+        error={errors.currentPassword}
+        disabled={submitting}
+        autoComplete="current-password"
+      />
+      <Input
+        id="new-password"
+        type="password"
+        label="New password"
+        icon={Lock}
+        value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)}
+        error={errors.newPassword}
+        disabled={submitting}
+        autoComplete="new-password"
+      />
+      <Input
+        id="confirm-password"
+        type="password"
+        label="Confirm new password"
+        icon={Lock}
+        value={confirmPassword}
+        onChange={(e) => setConfirmPassword(e.target.value)}
+        error={errors.confirmPassword}
+        disabled={submitting}
+        autoComplete="new-password"
+      />
 
-        {forced ? (
-          <div className="flex gap-3 mt-4 mb-6 p-3.5 bg-amber-50 border border-amber-200 rounded-lg">
-            <ShieldAlert className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-            <p className="text-sm text-amber-800">
+      <Button
+        type="submit"
+        fullWidth
+        size="lg"
+        loading={submitting}
+        className="mt-6"
+      >
+        {submitting ? 'Changing password...' : 'Change password'}
+      </Button>
+
+      {!forced && (
+        <Button
+          type="button"
+          variant="secondary"
+          fullWidth
+          size="lg"
+          onClick={() => navigate(-1)}
+          disabled={submitting}
+        >
+          Cancel
+        </Button>
+      )}
+    </form>
+  );
+
+  if (forced) {
+    // Forced mode: centered standalone card — the user must set a new password
+    // before continuing anywhere else in the app.
+    return (
+      <div className="flex items-center justify-center px-4 py-8 sm:py-16">
+        <Card className="w-full max-w-[420px] sm:p-8">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-10 h-10 bg-brand-50 rounded-lg flex items-center justify-center">
+              <KeyRound className="w-5 h-5 text-brand-600" />
+            </div>
+            <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">
+              Change Password
+            </h1>
+          </div>
+
+          <div className="flex gap-3 mt-4 mb-6 p-3.5 bg-warning-50 border border-warning-200 rounded-lg">
+            <ShieldAlert className="w-5 h-5 text-warning-600 flex-shrink-0 mt-0.5" />
+            <p className="text-sm text-warning-800">
               You must set a new password before you can continue.
             </p>
           </div>
-        ) : (
-          <p className="text-sm text-gray-600 mb-6">
-            Choose a new password for your account.
-          </p>
-        )}
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <PasswordField
-            id="current-password"
-            label="Current password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            error={errors.currentPassword}
-            disabled={submitting}
-            autoComplete="current-password"
-          />
-          <PasswordField
-            id="new-password"
-            label="New password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            error={errors.newPassword}
-            disabled={submitting}
-            autoComplete="new-password"
-          />
-          <PasswordField
-            id="confirm-password"
-            label="Confirm new password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            error={errors.confirmPassword}
-            disabled={submitting}
-            autoComplete="new-password"
-          />
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full mt-6 px-6 py-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-sm font-semibold rounded-lg transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {submitting ? (
-              <>
-                <Loader className="w-[18px] h-[18px] animate-spin" />
-                Changing password...
-              </>
-            ) : (
-              'Change password'
-            )}
-          </button>
-
-          {!forced && (
-            <button
-              type="button"
-              onClick={() => navigate(-1)}
-              disabled={submitting}
-              className="w-full px-6 py-3 bg-white border-[1.5px] border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-semibold rounded-lg transition-all duration-200 disabled:opacity-60"
-            >
-              Cancel
-            </button>
-          )}
-        </form>
+          {form}
+        </Card>
       </div>
+    );
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 py-8">
+      <PageHeader
+        icon={KeyRound}
+        title="Change Password"
+        subtitle="Choose a new password for your account."
+      />
+      <Card className="max-w-md">
+        {form}
+      </Card>
     </div>
   );
 };
