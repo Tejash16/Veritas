@@ -41,6 +41,7 @@ uploads/
 *.pdf
 *.xlsx
 *.xls
+*.xlsm
 # Allow example files if you have any
 !example*.pdf
 !example*.xlsx
@@ -106,6 +107,7 @@ $RECYCLE.BIN/
 
 # ============ Testing & Coverage ============
 .pytest_cache/
+.mypy_cache/
 .coverage
 htmlcov/
 coverage/
@@ -120,7 +122,3 @@ tmp/
 
 # ============ Git ============
 *.orig
-
-# ============ Claude File ============
-CLAUDE.md
-claude.md
