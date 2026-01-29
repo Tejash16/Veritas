@@ -11,11 +11,17 @@ import {
   BarElement,
   Title
 } from 'chart.js';
-import { AlertTriangle, CheckCircle, XCircle, History } from 'lucide-react';
+import { AlertTriangle, CheckCircle, XCircle, History, BarChart3 } from 'lucide-react';
 
 import DiscrepancyList from './DiscrepancyList';
 import Preview from './Preview';
-import LoadingSpinner from '../Common/LoadingSpinner';
+import Card from '../ui/Card';
+import Button from '../ui/Button';
+import Spinner from '../ui/Spinner';
+import EmptyState from '../ui/EmptyState';
+import PageHeader from '../ui/PageHeader';
+import { cn } from '../ui/cn';
+import { chartColors, chartFont } from '../../theme/chartColors';
 import apiService from '../../services/api';
 ChartJS.register(
   ArcElement,
@@ -25,6 +31,22 @@ ChartJS.register(
   LinearScale,
   BarElement,
   Title
+);
+
+// Icon chip + value + label summary card, built on the kit Card.
+const StatCard = ({ icon: Icon, chipClass, iconClass, label, value, hint }) => (
+  <Card className="hover:shadow-md transition-shadow duration-200">
+    <div className="flex items-start gap-4">
+      <div className={cn('flex-shrink-0 p-2.5 rounded-lg', chipClass)}>
+        {Icon && <Icon className={cn('h-6 w-6', iconClass)} />}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-gray-600 mb-1">{label}</p>
+        <p className="text-2xl font-semibold text-gray-900">{value}</p>
+        <p className="text-xs text-gray-500 mt-1">{hint}</p>
+      </div>
+    </div>
+  </Card>
 );
 
 const AuditDashboard = () => {
@@ -90,10 +112,10 @@ const AuditDashboard = () => {
             auditResults.summary?.unverifiable ?? 0
           ],
           backgroundColor: [
-            '#10B981', // Green
-            '#EF4444', // Red
-            '#F59E0B', // Yellow
-            '#6B7280'  // Gray
+            chartColors.success,
+            chartColors.error,
+            chartColors.warning,
+            chartColors.neutral
           ],
           borderWidth: 2,
           borderColor: '#ffffff'
@@ -107,7 +129,7 @@ const AuditDashboard = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-96">
-        <LoadingSpinner size="lg" text="Loading audit results..." />
+        <Spinner size="lg" text="Loading audit results..." />
       </div>
     );
   }
@@ -115,24 +137,18 @@ const AuditDashboard = () => {
   if (error || !auditResults) {
     return (
       <div className="flex items-center justify-center min-h-96 px-4">
-        <div className="text-center max-w-md bg-white border border-gray-200 rounded-xl shadow-sm p-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-red-50 rounded-xl mb-4">
-            <XCircle className="h-8 w-8 text-red-600" />
-          </div>
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">
-            Unable to Load Audit Results
-          </h2>
-          <p className="text-sm text-gray-600 mb-6">
-            {error || 'No audit results are available for this session.'}
-          </p>
-          <button
-            onClick={() => navigate('/history')}
-            className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-all duration-200 active:scale-[0.98]"
-          >
-            <History className="w-[18px] h-[18px]" />
-            Back to History
-          </button>
-        </div>
+        <EmptyState
+          icon={XCircle}
+          tone="error"
+          title="Unable to load audit results"
+          description={error || 'No audit results are available for this session.'}
+          action={
+            <Button size="lg" icon={History} onClick={() => navigate('/history')}>
+              Back to history
+            </Button>
+          }
+          className="max-w-md w-full"
+        />
       </div>
     );
   }
@@ -142,67 +158,39 @@ const AuditDashboard = () => {
   return (
     <div className="min-h-screen bg-white">
       <div className="w-full px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-        {/* Header Section */}
-        <div className="mb-8">
-          <div className="border-l-4 border-blue-600 pl-6 mb-8">
-            <h1 className="text-2xl sm:text-3xl font-semibold text-gray-900 tracking-tight mb-2">
-              Audit Results
-            </h1>
-            <p className="text-sm text-gray-600">
-              Comprehensive validation summary and detailed analysis
-            </p>
-          </div>
-        </div>
+        <PageHeader
+          icon={BarChart3}
+          title="Audit results"
+          subtitle="Comprehensive validation summary and detailed analysis"
+          className="mb-8"
+        />
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          {/* Matched Card */}
-          <div className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow duration-200">
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 p-2.5 bg-green-50 rounded-lg">
-                <CheckCircle className="h-6 w-6 text-green-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-600 mb-1">Matched Values</p>
-                <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary?.matched ?? 0}
-                </p>
-                <p className="text-xs text-gray-500 mt-1">Successfully validated</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Mismatched Card */}
-          <div className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow duration-200">
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 p-2.5 bg-red-50 rounded-lg">
-                <XCircle className="h-6 w-6 text-red-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-600 mb-1">Mismatched Values</p>
-                <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary?.mismatched ?? 0}
-                </p>
-                <p className="text-xs text-gray-500 mt-1">Require attention</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Unverified Card */}
-          <div className="bg-white border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow duration-200">
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 p-2.5 bg-gray-100 rounded-lg">
-                <AlertTriangle className="h-6 w-6 text-gray-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-600 mb-1">Unverified Values</p>
-                <p className="text-2xl font-semibold text-gray-900">
-                  {auditResults.summary?.unverifiable ?? 0}
-                </p>
-                <p className="text-xs text-gray-500 mt-1">Could not validate</p>
-              </div>
-            </div>
-          </div>
+          <StatCard
+            icon={CheckCircle}
+            chipClass="bg-success-50"
+            iconClass="text-success-600"
+            label="Matched values"
+            value={auditResults.summary?.matched ?? 0}
+            hint="Successfully validated"
+          />
+          <StatCard
+            icon={XCircle}
+            chipClass="bg-error-50"
+            iconClass="text-error-600"
+            label="Mismatched values"
+            value={auditResults.summary?.mismatched ?? 0}
+            hint="Require attention"
+          />
+          <StatCard
+            icon={AlertTriangle}
+            chipClass="bg-gray-100"
+            iconClass="text-gray-600"
+            label="Unverified values"
+            value={auditResults.summary?.unverifiable ?? 0}
+            hint="Could not validate"
+          />
         </div>
 
         {/* Main Content Area */}
@@ -220,7 +208,7 @@ const AuditDashboard = () => {
                   onClick={() => setSelectedTab(tab.id)}
                   className={`py-4 px-1 border-b-2 font-medium text-sm transition-colors duration-150 ${
                     selectedTab === tab.id
-                      ? 'border-blue-600 text-blue-600'
+                      ? 'border-brand-600 text-brand-600'
                       : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                   }`}
                 >
@@ -237,7 +225,7 @@ const AuditDashboard = () => {
                 {/* Chart Section */}
                 <div>
                   <div className="mb-4">
-                    <h3 className="text-base font-semibold text-gray-900">Validation Results Distribution</h3>
+                    <h3 className="text-base font-semibold text-gray-900">Validation results distribution</h3>
                     <p className="text-sm text-gray-600 mt-1">Visual breakdown of audit findings</p>
                   </div>
                   <div className="bg-gray-50 border border-gray-200 rounded-lg p-8">
@@ -254,7 +242,7 @@ const AuditDashboard = () => {
                                 padding: 16,
                                 font: {
                                   size: 12,
-                                  family: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "Roboto", sans-serif'
+                                  family: chartFont
                                 },
                                 usePointStyle: true,
                                 pointStyle: 'circle'

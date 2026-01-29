@@ -7,13 +7,24 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import { apiService } from '../../services/api';
-import LoadingSpinner from '../Common/LoadingSpinner';
+import apiService from '../../services/api';
+import { BRAND } from '../../config/branding.js';
+import Card, { CardHeader } from '../ui/Card';
+import PageHeader from '../ui/PageHeader';
+import Button from '../ui/Button';
+import Badge, { sessionStatusVariant } from '../ui/Badge';
+import Spinner from '../ui/Spinner';
 
 // Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
 const POLL_INTERVAL_MS = 7000;
 const POLL_DEADLINE_MS = 10 * 60 * 1000;
 const MAX_CONSECUTIVE_ERRORS = 5;
+
+const PROCESS_STEPS = [
+  { icon: Upload, title: 'Upload', description: 'Add your PDF and Excel source' },
+  { icon: Brain, title: 'AI extraction', description: 'Values extracted with full context' },
+  { icon: CheckCircle, title: 'Review & audit', description: 'Verify findings interactively' },
+];
 
 const EnhancedFileUpload = () => {
   const navigate = useNavigate();
@@ -56,10 +67,10 @@ const EnhancedFileUpload = () => {
         ['xls', 'xlsx', 'xlsm'].includes(ext);
 
       if (isPDF) {
-        if (next.pdf) { toast.error('Only one PDF can be uploaded.'); continue; }
+        if (next.pdf) { toast.error('Only one PDF can be uploaded'); continue; }
         next.pdf = f;
       } else if (isExcel) {
-        if (next.excel) { toast.error('Only one Excel file can be uploaded.'); continue; }
+        if (next.excel) { toast.error('Only one Excel file can be uploaded'); continue; }
         next.excel = f;
       } else {
         toast.error(`Unsupported file: ${f.name}`);
@@ -88,7 +99,7 @@ const EnhancedFileUpload = () => {
       return response.session_id || sessionId;
     } catch (error) {
       const msg = error?.response?.data?.detail || error.message || 'Upload failed';
-      toast.error('Upload failed: ' + msg);
+      toast.error(msg);
       throw error;
     } finally {
       setUploading(false);
@@ -119,7 +130,7 @@ const EnhancedFileUpload = () => {
       if (status.status === 'completed') {
         stopPolling();
         setProcessing(false);
-        toast.success('Processing completed successfully!');
+        toast.success('Processing completed successfully');
         navigate(`/validation/${sid}`);
       } else if (status.status === 'failed') {
         failProcessing(status.error || status.progress?.message || 'Processing failed');
@@ -150,7 +161,7 @@ const EnhancedFileUpload = () => {
 
   const startComprehensiveProcessing = async () => {
     if (!hasPDF || !hasExcel) {
-      toast.error('Please upload both a PDF and an Excel file.');
+      toast.error('Please upload both a PDF and an Excel file');
       return;
     }
 
@@ -175,8 +186,7 @@ const EnhancedFileUpload = () => {
       // Also poll immediately
       pollProcessingStatus(sid);
     } catch (error) {
-      const msg = error.message || 'Processing failed';
-      toast.error('Processing failed: ' + msg);
+      toast.error(error.message || 'Processing failed');
       setProcessing(false);
     }
   };
@@ -206,7 +216,8 @@ const EnhancedFileUpload = () => {
     accept: {
       'application/pdf': ['.pdf'],
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-      'application/vnd.ms-excel': ['.xls']
+      'application/vnd.ms-excel': ['.xls'],
+      'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm']
     },
     disabled: uploading || processing || (hasPDF && hasExcel)
   });
@@ -219,6 +230,26 @@ const EnhancedFileUpload = () => {
 
   const showList = (stagedList.length > 0) ? stagedList : uploadedFiles;
 
+  // Per-file status driven by the existing upload/processing state
+  const fileStatus = processingError
+    ? 'failed'
+    : (uploading || processing)
+      ? 'processing'
+      : 'uploaded';
+  const fileStatusLabel = processingError
+    ? 'Failed'
+    : uploading
+      ? 'Uploading'
+      : processing
+        ? 'Processing'
+        : 'Ready';
+  const fileProgressPct = processingError ? 100 : (uploading || processing) ? 60 : 100;
+  const fileBarColor = processingError
+    ? 'bg-error-600'
+    : (uploading || processing)
+      ? 'bg-warning-500'
+      : 'bg-success-600';
+
   return (
     <>
       {/* Processing Overlay */}
@@ -227,27 +258,27 @@ const EnhancedFileUpload = () => {
           <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-md w-full">
             {processingError ? (
               <>
-                <div className="inline-flex items-center justify-center w-12 h-12 bg-red-100 rounded-lg">
-                  <AlertTriangle className="h-6 w-6 text-red-600" />
+                <div className="inline-flex items-center justify-center w-12 h-12 bg-error-100 rounded-lg">
+                  <AlertTriangle className="h-6 w-6 text-error-600" />
                 </div>
                 <div className="text-center space-y-3 w-full">
                   <p className="text-lg font-semibold text-gray-900">Processing Failed</p>
                   <p className="text-sm text-gray-700">{processingError}</p>
-                  <button
+                  <Button
+                    className="mt-2"
                     onClick={() => {
                       setProcessing(false);
                       setProcessingError(null);
                       setProcessingStatus(null);
                     }}
-                    className="mt-2 px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-150"
                   >
                     Dismiss
-                  </button>
+                  </Button>
                 </div>
               </>
             ) : (
               <>
-                <LoadingSpinner size="xl" />
+                <Spinner size="xl" />
                 <div className="text-center space-y-3 w-full">
                   <p className="text-lg font-semibold text-gray-900">Processing Documents</p>
                   {processingStatus?.progress ? (
@@ -263,7 +294,7 @@ const EnhancedFileUpload = () => {
                           </div>
                           <div className="w-full bg-gray-200 rounded-full h-2">
                             <div
-                              className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                              className="bg-brand-600 h-2 rounded-full transition-all duration-300"
                               style={{
                                 width: `${((processingStatus.progress.pages_completed || 0) / processingStatus.progress.total_pages) * 100}%`
                               }}
@@ -292,45 +323,38 @@ const EnhancedFileUpload = () => {
         </div>
       )}
 
-      <div className="min-h-screen bg-white">
-        <div className="w-full px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
-          {/* Header */}
-          <div className="mb-12">
-            <div className="border-l-4 border-blue-600 pl-6 mb-8">
-              <h1 className="text-2xl sm:text-3xl font-semibold text-gray-900 tracking-tight mb-2">
-                Document Upload & Validation
-              </h1>
-              <p className="text-sm text-gray-600">
-                Upload your presentation and source files for automated validation
-              </p>
-            </div>
-          </div>
+      <div className="min-h-screen bg-gray-50">
+        <div className="max-w-6xl mx-auto px-4 py-8 sm:py-12">
+          <PageHeader
+            icon={Upload}
+            title="Upload documents"
+            subtitle="Upload your presentation and source files for automated validation"
+          />
 
-          {/* Upload Section */}
-          <div className="bg-gray-50 border border-gray-200 rounded-lg">
-            {/* Section Header */}
-            <div className="px-6 py-4 border-b border-gray-200 bg-white">
-              <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">File Upload</h2>
-            </div>
-
-            {/* Upload Zone */}
+          {/* Upload Zone (single combined dropzone — files are routed by type on drop) */}
+          <Card padded={false}>
+            <CardHeader
+              icon={Upload}
+              title="File upload"
+              subtitle="One PDF presentation and one Excel source file"
+            />
             <div className="p-6">
               <div
                 {...getRootProps()}
-                className={`border-2 border-dashed rounded-lg p-12 text-center cursor-pointer transition-all duration-150 ${isDragActive
-                  ? 'border-blue-600 bg-blue-50'
-                  : 'border-gray-300 bg-white hover:border-blue-400'
+                className={`border-2 border-dashed rounded-lg p-8 sm:p-12 text-center cursor-pointer transition-all duration-150 ${isDragActive
+                  ? 'border-brand-600 bg-brand-50'
+                  : 'border-gray-300 bg-white hover:border-brand-400'
                   } ${(uploading || processing || (hasPDF && hasExcel)) ? 'pointer-events-none opacity-50' : ''}`}
               >
                 <input {...getInputProps()} />
                 {uploading ? (
                   <div className="py-6">
-                    <LoadingSpinner size="xl" text="Uploading..." />
+                    <Spinner size="xl" text="Uploading..." />
                   </div>
                 ) : showList.length > 0 ? (
                   <div className="space-y-3">
-                    <div className="inline-flex items-center justify-center w-12 h-12 bg-green-100 rounded-lg">
-                      <CheckCircle className="h-6 w-6 text-green-700" />
+                    <div className="inline-flex items-center justify-center w-12 h-12 bg-success-100 rounded-lg">
+                      <CheckCircle className="h-6 w-6 text-success-700" />
                     </div>
                     <div>
                       <p className="text-base font-medium text-gray-900 mb-1">
@@ -359,13 +383,13 @@ const EnhancedFileUpload = () => {
                     <div className="pt-4 mt-4 border-t border-gray-200">
                       <div className="flex items-center justify-center gap-6 text-xs text-gray-600">
                         <div className="flex items-center gap-1.5">
-                          <FileText className="h-3.5 w-3.5 text-red-600" />
+                          <FileText className="h-3.5 w-3.5 text-error-600" />
                           <span>PDF Presentation</span>
                         </div>
                         <div className="w-px h-4 bg-gray-300"></div>
                         <div className="flex items-center gap-1.5">
-                          <Table className="h-3.5 w-3.5 text-green-600" />
-                          <span>Excel Spreadsheet</span>
+                          <Table className="h-3.5 w-3.5 text-success-600" />
+                          <span>Excel Spreadsheet (.xlsx, .xls, .xlsm)</span>
                         </div>
                       </div>
                     </div>
@@ -373,50 +397,51 @@ const EnhancedFileUpload = () => {
                 )}
               </div>
             </div>
-          </div>
+          </Card>
 
-          {/* Uploaded Files */}
+          {/* Staged Files */}
           {showList.length > 0 && (
-            <div className="mt-8 bg-gray-50 border border-gray-200 rounded-lg">
-              <div className="px-6 py-4 border-b border-gray-200 bg-white">
-                <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Uploaded Documents</h2>
-              </div>
-
-              <div className="divide-y divide-gray-200 bg-white">
+            <Card padded={false} className="mt-6">
+              <CardHeader icon={FileText} title="Staged documents" />
+              <div className="divide-y divide-gray-100">
                 {showList.map((file) => (
-                  <div key={file.id} className="px-6 py-4 hover:bg-gray-50/50 transition-colors duration-100">
+                  <div key={file.id} className="px-6 py-4 hover:bg-gray-50 transition-colors duration-100">
                     <div className="flex items-center gap-4">
                       {/* File Icon */}
-                      <div className={`flex-shrink-0 p-2 rounded ${file.document_type === 'pdf'
-                        ? 'bg-red-50'
-                        : 'bg-green-50'
+                      <div className={`flex-shrink-0 p-2 rounded-lg ${file.document_type === 'pdf'
+                        ? 'bg-error-50'
+                        : 'bg-success-50'
                         }`}>
                         {file.document_type === 'pdf' ? (
-                          <FileText className="h-5 w-5 text-red-600" />
+                          <FileText className="h-5 w-5 text-error-600" />
                         ) : (
-                          <Table className="h-5 w-5 text-green-600" />
+                          <Table className="h-5 w-5 text-success-600" />
                         )}
                       </div>
 
                       {/* File Info */}
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-900 truncate mb-1">{file.filename}</p>
-                        <div className="flex items-center gap-4 text-xs text-gray-500">
+                        <div className="flex items-center gap-3 mb-1.5">
+                          <p className="text-sm font-medium text-gray-900 truncate">{file.filename}</p>
+                          <Badge variant={sessionStatusVariant[fileStatus]}>{fileStatusLabel}</Badge>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-gray-500 mb-2">
                           <span>{(((file.file_size ?? 0) / 1024 / 1024).toFixed(2))} MB</span>
                           <span className="w-px h-3 bg-gray-300"></span>
                           <span className="uppercase">{file.document_type}</span>
-                          <span className="w-px h-3 bg-gray-300"></span>
-                          <span className="inline-flex items-center gap-1.5 text-green-700 font-medium">
-                            <div className="w-1.5 h-1.5 bg-green-600 rounded-full"></div>
-                            Ready
-                          </span>
+                        </div>
+                        <div className="w-full bg-gray-100 rounded-full h-1.5">
+                          <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${fileBarColor}`}
+                            style={{ width: `${fileProgressPct}%` }}
+                          ></div>
                         </div>
                       </div>
 
                       {/* Remove Button */}
                       <button
                         onClick={() => removeFile(file.id)}
-                        className="flex-shrink-0 p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors duration-150 disabled:opacity-40"
+                        className="flex-shrink-0 p-2 text-gray-400 hover:text-error-600 hover:bg-error-50 rounded-lg transition-colors duration-150 disabled:opacity-40"
                         disabled={processing}
                         aria-label="Remove file"
                       >
@@ -426,115 +451,58 @@ const EnhancedFileUpload = () => {
                   </div>
                 ))}
               </div>
-            </div>
+            </Card>
           )}
 
           {/* Actions */}
           {(hasPDF || hasExcel) && (
-            <div className="mt-8 -mb-8 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 border-t border-gray-200 pt-6">
-              <button
+            <div className="mt-6 flex flex-col-reverse sm:flex-row justify-between items-center gap-4">
+              <Button
+                variant="secondary"
+                className="w-full sm:w-auto"
+                disabled={processing}
                 onClick={() => {
                   setStaged({ pdf: null, excel: null });
                   setUploadedFiles([]);
                   setSessionId(null);
                 }}
-                disabled={processing}
-                className="w-full sm:w-auto px-5 py-2.5 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150"
               >
-                Clear Files
-              </button>
+                Clear files
+              </Button>
 
-              <button
+              <Button
+                className="w-full sm:w-auto"
+                size="lg"
                 onClick={startComprehensiveProcessing}
                 disabled={processing || uploading || !hasPDF || !hasExcel}
-                className="w-full sm:w-auto px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 transition-colors duration-150"
               >
-                <span>Start Validation Analysis</span>
+                <span>Start validation analysis</span>
                 <ArrowRight className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
           )}
 
-          {/* Process Overview */}
-          <div className="mt-16 border-t border-gray-200 pt-8 -mb-8">
-            <div className="mb-8">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2 text-center">Validation Process</h3>
-              <p className="text-sm text-gray-600 text-center">Automated document validation in four steps</p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-8">
-              {/* Step 1 */}
-              <div className="flex gap-4">
-                <div className="flex-shrink-0">
-                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
-                    <span className="text-white text-sm font-semibold">1</span>
-                  </div>
+          {/* Process Strip */}
+          <div className="mt-10 grid sm:grid-cols-3 gap-4">
+            {PROCESS_STEPS.map((step, index) => (
+              <Card key={step.title} padded={false} className="flex items-center gap-3 p-4">
+                <div className="w-9 h-9 bg-brand-50 rounded-lg flex items-center justify-center flex-shrink-0">
+                  <step.icon className="w-[18px] h-[18px] text-brand-600" />
                 </div>
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Data Extraction</h4>
-                  <p className="text-sm text-gray-600 leading-relaxed">
-                    AI extracts all numerical values and data points from both documents with full context
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900">
+                    {index + 1}. {step.title}
                   </p>
+                  <p className="text-xs text-gray-500 truncate">{step.description}</p>
                 </div>
-              </div>
-
-              {/* Step 2 */}
-              <div className="flex gap-4">
-                <div className="flex-shrink-0">
-                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
-                    <span className="text-white text-sm font-semibold">2</span>
-                  </div>
-                </div>
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Cross-Reference Analysis</h4>
-                  <p className="text-sm text-gray-600 leading-relaxed">
-                    System validates extracted values against source data to identify discrepancies
-                  </p>
-                </div>
-              </div>
-
-              {/* Step 3 */}
-              <div className="flex gap-4">
-                <div className="flex-shrink-0">
-                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
-                    <span className="text-white text-sm font-semibold">3</span>
-                  </div>
-                </div>
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Review & Verification</h4>
-                  <p className="text-sm text-gray-600 leading-relaxed">
-                    Review flagged items and verify AI findings through an interactive interface
-                  </p>
-                </div>
-              </div>
-
-              {/* Step 4 */}
-              <div className="flex gap-4">
-                <div className="flex-shrink-0">
-                  <div className="w-8 h-8 rounded bg-blue-600 flex items-center justify-center">
-                    <span className="text-white text-sm font-semibold">4</span>
-                  </div>
-                </div>
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-1.5">Excel Viewer & Reports</h4>
-                  <p className="text-sm text-gray-600 leading-relaxed">
-                    View validation results alongside your spreadsheet with interactive source cell navigation.
-                  </p>
-                </div>
-              </div>
-            </div>
+              </Card>
+            ))}
           </div>
 
           {/* Footer */}
-          <div className="mt-16 pt-12 border-t border-gray-200">
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-6 text-xs text-gray-500">
-              <div className="flex items-center gap-2">
-                <span>Powered by Orbicle Labs Pvt. Ltd.</span>
-              </div>
-              <div className="flex items-center gap-2">
-              </div>
-            </div>
-          </div>
+          <p className="mt-10 text-center text-xs text-gray-500">
+            Powered by {BRAND.company}
+          </p>
         </div>
       </div>
     </>

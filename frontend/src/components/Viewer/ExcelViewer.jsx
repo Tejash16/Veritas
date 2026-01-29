@@ -58,7 +58,7 @@ const CellRenderer = memo(function CellRenderer({ columnIndex, rowIndex, style, 
     return (
       <div
         style={cellStyle}
-        className={`border-r border-b border-gray-300 ${isHighlighted ? "bg-yellow-200" : "bg-white"}`}
+        className={`border-r border-b border-gray-300 ${isHighlighted ? "bg-warning-200" : "bg-white"}`}
       />
     );
   }
@@ -71,7 +71,7 @@ const CellRenderer = memo(function CellRenderer({ columnIndex, rowIndex, style, 
     <div
       style={cellStyle}
       className={`border-r border-b border-gray-300 flex items-center px-2 ${cellClass} ${isHighlighted
-          ? "bg-yellow-200 ring-2 ring-inset ring-blue-600 font-bold"
+          ? "bg-warning-200 ring-2 ring-inset ring-brand-600 font-bold"
           : "bg-white hover:bg-gray-50"
         }`}
       title={val != null ? String(val) : ""}
@@ -280,7 +280,7 @@ export default function ExcelViewer({
                 fontSize: `${fontSize}px`,
               }}
               className={`border-r border-b border-gray-300 flex items-center px-2 ${isHighlighted
-                  ? "bg-yellow-200 ring-2 ring-inset ring-blue-600 font-bold"
+                  ? "bg-warning-200 ring-2 ring-inset ring-brand-600 font-bold"
                   : "bg-white"
                 }`}
               title={m[4] != null ? String(m[4]) : ""}
@@ -318,7 +318,7 @@ export default function ExcelViewer({
       <div className="flex flex-col bg-white h-full">
         <div className="flex items-center justify-center flex-1 min-h-[400px]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
+            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-brand-600 mx-auto mb-3"></div>
             <p className="text-sm text-gray-600">Loading Excel data...</p>
           </div>
         </div>
@@ -331,7 +331,7 @@ export default function ExcelViewer({
       <div className="flex flex-col bg-white h-full">
         <div className="flex items-center justify-center flex-1 min-h-[400px]">
           <div className="text-center">
-            <p className="text-sm text-red-600 font-semibold">{error}</p>
+            <p className="text-sm text-error-600 font-semibold">{error}</p>
             <p className="text-xs text-gray-500 mt-2">Please try refreshing or selecting a different file</p>
           </div>
         </div>
@@ -351,8 +351,8 @@ export default function ExcelViewer({
       <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
         <div className="flex items-center gap-3 flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <div className="flex-shrink-0 w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center">
-              <Table2 className="h-4 w-4 text-green-600" />
+            <div className="flex-shrink-0 w-8 h-8 bg-success-100 rounded-lg flex items-center justify-center">
+              <Table2 className="h-4 w-4 text-success-600" />
             </div>
             <div>
               <div className="text-sm font-semibold text-gray-900 uppercase tracking-wide">
@@ -491,7 +491,7 @@ export default function ExcelViewer({
                 key={s.name}
                 onClick={() => selectSheet(index)}
                 className={`px-4 py-2 text-xs font-medium whitespace-nowrap transition-all duration-200 rounded-md ${index === sheetIndex
-                    ? "bg-blue-600 text-white font-semibold shadow-md"
+                    ? "bg-brand-600 text-white font-semibold shadow-md"
                     : "bg-white text-gray-700 hover:bg-gray-100 hover:text-gray-900 border border-gray-200"
                   }`}
               >

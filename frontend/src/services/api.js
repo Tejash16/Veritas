@@ -188,12 +188,6 @@ class EnhancedApiService {
     return response;
   }
 
-  // Health check
-  async healthCheck() {
-    const response = await this.client.get('/health');
-    return response;
-  }
-
   // Excel viewer (tile-based, Phase 7)
   async getExcelTileMeta(documentId) {
     const response = await this.client.get(`/excel/${documentId}/meta`);
@@ -250,11 +244,8 @@ class EnhancedApiService {
   }
 }
 
-// Export both names for backward compatibility
 const apiService = new EnhancedApiService();
-const enhancedApiService = apiService;
 
-export { apiService, enhancedApiService };
 export default apiService;
 
 export async function getExcelTileMeta(documentId) {

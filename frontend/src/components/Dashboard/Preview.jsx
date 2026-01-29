@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, XCircle, FileText, Table2, TrendingUp, Search } from 'lucide-react';
 import ExcelViewer from '../Viewer/ExcelViewer';
-import { enhancedApiService } from '../../services/api';
+import apiService from '../../services/api';
 import { parseMultipleCells, parseMultipleSheets } from '../../utils/cellRefs';
 
 const Preview = ({ preview, sessionId }) => {
@@ -130,7 +130,7 @@ const Preview = ({ preview, sessionId }) => {
         setError(null);
 
         // Get audit results with Excel file information included
-        const auditResults = await enhancedApiService.getAuditResults(sessionId);
+        const auditResults = await apiService.getAuditResults(sessionId);
 
         // Set Excel file ID directly from audit results
         // Sheet metadata will be loaded by ExcelViewer component
@@ -201,8 +201,8 @@ const Preview = ({ preview, sessionId }) => {
     return (
       <div className="flex items-center justify-center h-96 bg-gradient-to-br from-white to-gray-50 border border-gray-200 rounded-xl shadow-sm">
         <div className="text-center">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-100 rounded-xl mb-4">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-brand-100 rounded-xl mb-4">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600"></div>
           </div>
           <p className="text-sm font-medium text-gray-900 mb-1">Loading Validation Data</p>
           <p className="text-xs text-gray-500">Analyzing document relationships...</p>
@@ -215,11 +215,11 @@ const Preview = ({ preview, sessionId }) => {
     return (
       <div className="flex items-center justify-center h-96 bg-gradient-to-br from-white to-gray-50 border border-gray-200 rounded-xl shadow-sm">
         <div className="text-center max-w-md px-6">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-red-100 rounded-xl mb-4">
-            <XCircle className="h-8 w-8 text-red-600" />
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-error-100 rounded-xl mb-4">
+            <XCircle className="h-8 w-8 text-error-600" />
           </div>
           <p className="text-sm font-semibold text-gray-900 mb-2">Unable to Load Data</p>
-          <p className="text-xs text-red-600 mb-3">{error}</p>
+          <p className="text-xs text-error-600 mb-3">{error}</p>
           <p className="text-xs text-gray-500">Please refresh the page or contact support if the issue persists</p>
         </div>
       </div>
@@ -254,7 +254,7 @@ const Preview = ({ preview, sessionId }) => {
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col shadow-sm">
           <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
             <div className="flex items-center gap-2 mb-1">
-              <Search className="h-4 w-4 text-blue-600" />
+              <Search className="h-4 w-4 text-brand-600" />
               <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wide">
                 PDF Values
               </h3>
@@ -270,7 +270,7 @@ const Preview = ({ preview, sessionId }) => {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-4 focus:ring-blue-100 focus:border-blue-600 bg-white transition-all duration-200"
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-4 focus:ring-brand-100 focus:border-brand-600 bg-white transition-all duration-200"
               >
                 <option value="all">All Statuses</option>
                 <option value="matched">Matched</option>
@@ -287,7 +287,7 @@ const Preview = ({ preview, sessionId }) => {
                 <button
                   type="button"
                   onClick={() => setPageDropdownOpen(!pageDropdownOpen)}
-                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-4 focus:ring-blue-100 focus:border-blue-600 bg-white text-left flex items-center justify-between transition-all duration-200 hover:border-gray-400"
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-4 focus:ring-brand-100 focus:border-brand-600 bg-white text-left flex items-center justify-between transition-all duration-200 hover:border-gray-400"
                 >
                   <span className="text-gray-900">
                     {pageFilter === 'all' ? 'All Pages' : `Page ${pageFilter}`}
@@ -308,7 +308,7 @@ const Preview = ({ preview, sessionId }) => {
                       type="button"
                       onClick={() => handlePageSelect('all')}
                       className={`w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors ${
-                        pageFilter === 'all' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700'
+                        pageFilter === 'all' ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-gray-700'
                       }`}
                     >
                       All Pages
@@ -319,7 +319,7 @@ const Preview = ({ preview, sessionId }) => {
                         type="button"
                         onClick={() => handlePageSelect(page)}
                         className={`w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors ${
-                          pageFilter === page ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700'
+                          pageFilter === page ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-gray-700'
                         }`}
                       >
                         Page {page}
@@ -333,7 +333,7 @@ const Preview = ({ preview, sessionId }) => {
 
           {/* Results count */}
           <div className="mt-4 flex items-center gap-2 text-xs">
-            <div className="h-1 w-1 rounded-full bg-blue-600"></div>
+            <div className="h-1 w-1 rounded-full bg-brand-600"></div>
             <span className="text-gray-600 font-medium">
               Showing {filteredValues.length} of {transformedValues.length} values
             </span>
@@ -358,9 +358,9 @@ const Preview = ({ preview, sessionId }) => {
                 disabled={!isClickable}
                 className={`w-full text-left p-5 rounded-xl transition-all duration-200 border-2 ${!isClickable
                   ? 'opacity-60 cursor-not-allowed bg-gray-100 border-gray-200'
-                  : 'cursor-pointer bg-white border-gray-200 hover:border-blue-300 hover:shadow-lg'
+                  : 'cursor-pointer bg-white border-gray-200 hover:border-brand-300 hover:shadow-lg'
                   } ${isActive
-                    ? 'bg-blue-50 border-blue-600 shadow-lg ring-2 ring-blue-100'
+                    ? 'bg-brand-50 border-brand-600 shadow-lg ring-2 ring-brand-100'
                     : ''
                   }`}
               >
@@ -371,15 +371,15 @@ const Preview = ({ preview, sessionId }) => {
                   <div className="flex items-center gap-1.5">
                     {value.status.toLowerCase() === 'matched' ? (
                       <>
-                        <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
-                        <span className="text-xs px-2.5 py-1 rounded-md font-semibold whitespace-nowrap bg-green-100 text-green-700 border border-green-200">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-success-600" />
+                        <span className="text-xs px-2.5 py-1 rounded-md font-semibold whitespace-nowrap bg-success-100 text-success-700 border border-success-200">
                           MATCHED
                         </span>
                       </>
                     ) : (
                       <>
-                        <XCircle className="h-3.5 w-3.5 text-red-600" />
-                        <span className="text-xs px-2.5 py-1 rounded-md font-semibold whitespace-nowrap bg-red-100 text-red-700 border border-red-200">
+                        <XCircle className="h-3.5 w-3.5 text-error-600" />
+                        <span className="text-xs px-2.5 py-1 rounded-md font-semibold whitespace-nowrap bg-error-100 text-error-700 border border-error-200">
                           MISMATCHED
                         </span>
                       </>
@@ -409,13 +409,13 @@ const Preview = ({ preview, sessionId }) => {
 
                   {/* Excel Source with appropriate display based on validity */}
                   {!hasNoData && (
-                    <div className="bg-blue-50/50 px-2.5 py-1.5 rounded-md border border-blue-100">
+                    <div className="bg-brand-50/50 px-2.5 py-1.5 rounded-md border border-brand-100">
                       <span className="font-semibold text-gray-700">Excel Source:</span>{' '}
                       <span className="text-gray-900 font-medium font-mono text-xs">
                         {value.rawSheetName || '(No sheet)'} : {value.cellsDisplay || '(No cells)'}
                       </span>
                       {value.cells.length > 1 && !hasInvalidCells && (
-                        <span className="ml-1.5 text-blue-700 font-semibold text-xs">
+                        <span className="ml-1.5 text-brand-700 font-semibold text-xs">
                           ({value.cells.length} cells)
                         </span>
                       )}
@@ -424,43 +424,43 @@ const Preview = ({ preview, sessionId }) => {
                 </div>
 
                 {value.excelValue && value.excelValue !== value.display && (
-                  <div className="mt-2.5 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                  <div className="mt-2.5 bg-warning-50 border border-warning-200 rounded-md px-2.5 py-1.5">
                     <div className="text-xs">
-                      <span className="font-semibold text-amber-900">Excel Value:</span>{' '}
-                      <span className="text-amber-800 font-medium">{value.excelValue}</span>
+                      <span className="font-semibold text-warning-900">Excel Value:</span>{' '}
+                      <span className="text-warning-800 font-medium">{value.excelValue}</span>
                     </div>
                   </div>
                 )}
 
                 {/* Warning messages for invalid data */}
                 {!isClickable && (
-                  <div className="mt-3 bg-red-50 border border-red-200 rounded-md px-3 py-2.5">
-                    <div className="text-xs text-red-700 space-y-1">
-                      <span className="font-semibold block mb-1">⚠️ Cannot auto-highlight in Excel</span>
+                  <div className="mt-3 bg-error-50 border border-error-200 rounded-md px-3 py-2.5">
+                    <div className="text-xs text-error-700 space-y-1">
+                      <span className="font-semibold block mb-1">Cannot auto-highlight in Excel</span>
 
                       {hasNoData && (
-                        <div className="text-red-600">No sheet or cell information provided</div>
+                        <div className="text-error-600">No sheet or cell information provided</div>
                       )}
 
                       {hasMultipleSheets && (
-                        <div className="text-red-600">
+                        <div className="text-error-600">
                           Multiple sheets detected: {value.sheetInfo.sheets.join(', ')}
                         </div>
                       )}
 
                       {hasInvalidSheets && !hasMultipleSheets && (
-                        <div className="text-red-600">
+                        <div className="text-error-600">
                           Sheet "{value.rawSheetName}" not found in Excel file
                         </div>
                       )}
 
                       {hasInvalidCells && (
-                        <div className="text-red-600">
+                        <div className="text-error-600">
                           Invalid cell format: {value.rawCellRef}
                         </div>
                       )}
 
-                      <div className="text-red-600 italic mt-1 pt-1 border-t border-red-200">
+                      <div className="text-error-600 italic mt-1 pt-1 border-t border-error-200">
                         Please use the AI Analysis below to manually locate this value in the Excel viewer
                       </div>
                     </div>
@@ -469,10 +469,10 @@ const Preview = ({ preview, sessionId }) => {
 
                 {/* Always show AI Analysis if available */}
                 {value.auditReasoning && (
-                  <div className="mt-3 bg-blue-50 border border-blue-200 rounded-md px-3 py-2.5">
+                  <div className="mt-3 bg-brand-50 border border-brand-200 rounded-md px-3 py-2.5">
                     <div className="text-xs">
-                      <span className="font-semibold text-blue-900 block mb-1">AI Analysis</span>
-                      <div className="text-blue-800 leading-relaxed italic">
+                      <span className="font-semibold text-brand-900 block mb-1">AI Analysis</span>
+                      <div className="text-brand-800 leading-relaxed italic">
                         {value.auditReasoning}
                       </div>
                     </div>
@@ -499,8 +499,8 @@ const Preview = ({ preview, sessionId }) => {
           ) : (
             <div className="flex items-center justify-center h-full min-h-[400px] bg-gradient-to-br from-white to-gray-50">
               <div className="text-center">
-                <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-100 rounded-xl mb-4">
-                  <Table2 className="h-8 w-8 text-blue-600 animate-pulse" />
+                <div className="inline-flex items-center justify-center w-16 h-16 bg-brand-100 rounded-xl mb-4">
+                  <Table2 className="h-8 w-8 text-brand-600 animate-pulse" />
                 </div>
                 <p className="text-sm font-medium text-gray-900 mb-1">Loading Excel Viewer</p>
                 <p className="text-xs text-gray-500">Preparing spreadsheet data...</p>

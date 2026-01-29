@@ -24,6 +24,7 @@ const Badge = ({ variant = 'neutral', icon: Icon, className = '', children }) =>
 );
 
 // Session/job status → badge variant, shared by History, Upload, Admin, Audit.
+// eslint-disable-next-line react-refresh/only-export-components -- variant maps belong with the Badge API
 export const sessionStatusVariant = {
   completed: 'success',
   failed: 'error',
@@ -36,6 +37,7 @@ export const sessionStatusVariant = {
 };
 
 // Extraction-confidence → badge variant (absorbs the per-file color helpers).
+// eslint-disable-next-line react-refresh/only-export-components -- variant maps belong with the Badge API
 export const confidenceVariant = (confidence) => {
   if (confidence >= 0.8) return 'success';
   if (confidence >= 0.6) return 'warning';

@@ -33,7 +33,8 @@ async def upload_documents_enhanced(
     pdf_files = [f for f in files if f.content_type == "application/pdf"]
     excel_files = [f for f in files if f.content_type in [
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.ms-excel"
+        "application/vnd.ms-excel",
+        "application/vnd.ms-excel.sheet.macroEnabled.12",
     ]]
 
     if len(pdf_files) != 1:

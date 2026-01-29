@@ -28,7 +28,10 @@ def validate_magic_bytes(header: bytes, content_type: str, filename: str) -> Non
     if content_type == "application/pdf":
         if not header.startswith(_PDF_MAGIC):
             raise UploadRejected(400, f"File '{filename}' is not a valid PDF")
-    elif content_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+    elif content_type in (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ):
         if not header.startswith(_ZIP_MAGIC):
             raise UploadRejected(400, f"File '{filename}' is not a valid Excel workbook")
     elif content_type == "application/vnd.ms-excel":
