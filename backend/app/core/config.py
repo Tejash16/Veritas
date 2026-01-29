@@ -11,6 +11,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # `uvicorn app.main:app` (backend/) and `pytest backend/tests` (repo root).
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
+# Single source for the API identity reported by FastAPI metadata and `/`.
+APP_NAME = "Veritas API"
+APP_VERSION = "1.0.0"
+
 
 class Settings(BaseSettings):
     # Security — SECRET_KEY is required: the app refuses to start without it

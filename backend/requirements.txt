@@ -15,7 +15,6 @@ psycopg[binary]==3.2.10
 pgvector==0.4.1
 
 # ---- Authentication & Security ----
-cryptography==46.0.2
 bcrypt==4.0.1  # passlib 1.7.4 is incompatible with bcrypt >= 4.1
 passlib==1.7.4
 PyJWT==2.10.1
@@ -23,12 +22,11 @@ PyJWT==2.10.1
 # ---- PDF & Excel Processing ----
 PyMuPDF==1.26.4
 openpyxl==3.1.5
-pandas==2.3.3
 numpy==2.3.3
 Pillow==11.3.0
 
 # ---- AI / ML Utilities ----
-scikit-learn==1.7.2
+scikit-learn==1.7.2  # DBSCAN clustering in services/audit/excel_analysis.py
 fuzzywuzzy==0.18.0
 python-Levenshtein==0.27.1
 tenacity==9.1.4
@@ -38,7 +36,3 @@ google-genai==2.14.0
 
 # ---- Logging ----
 structlog==25.4.0
-
-# ---- Testing ----
-pytest==8.4.2
-httpx==0.28.1

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import get_settings
+from app.core.config import APP_NAME, APP_VERSION, get_settings
 from app.core.logging import configure_logging
 from app.routers import admin, audit, auth, excel, files, meta, processing, sessions, uploads, validation
 
@@ -25,9 +25,9 @@ def create_app() -> FastAPI:
     settings = get_settings()
 
     app = FastAPI(
-        title="Veritas AI Auditor - Comprehensive Direct Validation Edition",
-        description="Advanced enterprise presentation validation with comprehensive extraction and 100% coverage",
-        version="13.0.0",  # Updated version for comprehensive features
+        title=APP_NAME,
+        description="Validates business PDF presentations against source Excel spreadsheets",
+        version=APP_VERSION,
         lifespan=lifespan,
     )
 
