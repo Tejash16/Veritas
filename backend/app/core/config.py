@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     EMBED_MODEL: str = "gemini-embedding-001"
     EMBED_DIM: int = 768
     EMBED_BATCH_SIZE: int = 100  # drop via env if Vertex rejects multi-instance requests
+    # Vertex quota "online prediction requests per base model per minute" is 5
+    # on unupgradable projects — pace embed calls client-side to stay under it.
+    EMBED_REQUESTS_PER_MINUTE: int = 5
 
     # Application
     DEBUG: bool = False
