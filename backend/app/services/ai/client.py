@@ -84,6 +84,17 @@ retry_genai = retry(
 )
 
 
+# Embedding quota is per-minute (5 RPM on unupgradable projects): short waits
+# retry inside the same quota window and always lose. Waits must span minutes.
+retry_embed = retry(
+    retry=retry_if_exception(_is_retryable),
+    wait=wait_exponential(multiplier=15, min=15, max=120),
+    stop=stop_after_attempt(7),
+    reraise=True,
+    before_sleep=_log_retry,
+)
+
+
 @retry_genai
 def _generate_once(model: str, contents: list, config: types.GenerateContentConfig):
     return get_gemini_client().models.generate_content(model=model, contents=contents, config=config)

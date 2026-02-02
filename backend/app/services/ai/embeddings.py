@@ -9,6 +9,8 @@ tenacity retries propagates to the worker, which fails the job and session.
 """
 
 import json
+import threading
+import time
 
 import numpy as np
 import structlog
@@ -18,12 +20,29 @@ from sqlalchemy import delete, func, insert
 from app.core.config import get_settings
 from app.db.models import Embedding
 from app.db.session import SessionLocal
-from app.services.ai.client import get_embed_client, retry_genai
+from app.services.ai.client import get_embed_client, retry_embed
 
 logger = structlog.get_logger()
 
 # Fuzzy matching scans every candidate cell per PDF value — cap the corpus.
 FUZZY_CANDIDATE_CAP = 20_000
+
+# EMBED_REQUESTS_PER_MINUTE is a hard per-minute Vertex quota shared by every
+# job in this worker process — serialize the pacing across threads.
+_throttle_lock = threading.Lock()
+_next_call_at = 0.0
+
+
+def _throttle_embed_call() -> None:
+    global _next_call_at
+    interval = 60.0 / max(1, get_settings().EMBED_REQUESTS_PER_MINUTE)
+    with _throttle_lock:
+        now = time.monotonic()
+        wait = _next_call_at - now
+        _next_call_at = max(now, _next_call_at) + interval
+    if wait > 0:
+        logger.info("embed_throttle_wait", seconds=round(wait, 1))
+        time.sleep(wait)
 
 
 def l2_normalize(v: np.ndarray) -> np.ndarray:
@@ -38,8 +57,9 @@ def l2_normalize(v: np.ndarray) -> np.ndarray:
     return v / norm
 
 
-@retry_genai
+@retry_embed
 def _embed_batch_once(batch: list[str], task_type: str) -> list[np.ndarray]:
+    _throttle_embed_call()
     settings = get_settings()
     resp = get_embed_client().models.embed_content(
         model=settings.EMBED_MODEL,
