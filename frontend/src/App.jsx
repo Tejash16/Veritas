@@ -100,7 +100,7 @@ function App() {
     content = (
       <div className="flex min-h-screen w-full bg-white overflow-hidden">
         {/* Left Panel - Branding */}
-        <div className="hidden lg:flex flex-1 bg-gradient-to-br from-brand-900 via-brand-600 to-brand-400 items-center justify-center p-12 xl:p-16 relative overflow-hidden">
+        <div className="hidden lg:flex flex-1 bg-gradient-to-br from-brand-950 via-brand-900 to-brand-700 items-center justify-center p-12 xl:p-16 relative overflow-hidden">
           {/* Decorative circles */}
           <div className="absolute -top-1/2 -right-1/4 w-[500px] h-[500px] bg-white/10 rounded-full pointer-events-none"></div>
           <div className="absolute -bottom-1/3 -left-1/6 w-[400px] h-[400px] bg-white/8 rounded-full pointer-events-none"></div>
@@ -108,7 +108,7 @@ function App() {
           <div className="max-w-lg w-full z-10">
             {/* Logo */}
             <div className="flex items-center gap-4 mb-12 xl:mb-16">
-              <div className="w-14 h-14 bg-white/15 backdrop-blur-lg border-2 border-white/30 rounded-xl flex items-center justify-center text-2xl font-bold text-white">
+              <div className="w-14 h-14 bg-accent-400 rounded-xl flex items-center justify-center text-2xl font-bold text-brand-950">
                 {BRAND.monogram}
               </div>
               <div className="flex flex-col">

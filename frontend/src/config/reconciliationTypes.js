@@ -1,0 +1,81 @@
+import {
+  Presentation,
+  BookOpen,
+  Landmark,
+  Banknote,
+  Users,
+  Puzzle,
+} from 'lucide-react';
+
+// The reconciliation categories offered on the upload screen. Only entries
+// with `enabled: true` run the real pipeline; the rest render as
+// "Coming soon" placeholders. Source/verify labels drive the upload panel
+// copy for every type so the panel re-labels on selection.
+export const RECONCILIATION_TYPES = [
+  {
+    id: 'reporting-source',
+    enabled: true,
+    icon: Presentation,
+    title: 'Reporting ⇆ Source Data',
+    subtitle: 'Board decks, MIS packs & dashboards vs underlying Excel',
+    sourceLabel: 'Source Excel workbook',
+    sourceHint: '.xlsx, .xls, .xlsm — click to add',
+    verifyLabel: 'Board / MIS deck',
+    verifyHint: '.pdf — click to add',
+  },
+  {
+    id: 'gl-fs',
+    enabled: false,
+    icon: BookOpen,
+    title: 'General Ledger ⇆ Financial Statements',
+    subtitle: 'GL & subsidiary ledgers vs trial balance and statements',
+    sourceLabel: 'General ledger extract',
+    sourceHint: '.xlsx, .xls',
+    verifyLabel: 'Financial statements',
+    verifyHint: '.pdf',
+  },
+  {
+    id: 'regulatory-books',
+    enabled: false,
+    icon: Landmark,
+    title: 'Regulatory Return ⇆ Books of Accounts',
+    subtitle: 'IRDAI, RBI, GST & TDS returns vs books',
+    sourceLabel: 'Books of accounts',
+    sourceHint: '.xlsx, .xls',
+    verifyLabel: 'Regulatory return',
+    verifyHint: '.pdf',
+  },
+  {
+    id: 'bank-books',
+    enabled: false,
+    icon: Banknote,
+    title: 'Bank & Cash ⇆ Books',
+    subtitle: 'Bank statements vs cash book',
+    sourceLabel: 'Cash book',
+    sourceHint: '.xlsx, .xls',
+    verifyLabel: 'Bank statement',
+    verifyHint: '.pdf',
+  },
+  {
+    id: 'vendor-ledger',
+    enabled: false,
+    icon: Users,
+    title: 'Vendor / Customer ⇆ Ledger',
+    subtitle: 'Payables vs vendor statements, receivables vs customer balances',
+    sourceLabel: 'Ledger balances',
+    sourceHint: '.xlsx, .xls',
+    verifyLabel: 'Vendor / customer statements',
+    verifyHint: '.pdf',
+  },
+  {
+    id: 'custom',
+    enabled: false,
+    icon: Puzzle,
+    title: 'Custom',
+    subtitle: 'Any document pair',
+    sourceLabel: 'Source document',
+    sourceHint: '.xlsx, .xls',
+    verifyLabel: 'Document to verify',
+    verifyHint: '.pdf',
+  },
+];

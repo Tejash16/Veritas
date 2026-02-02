@@ -5,8 +5,8 @@ export const chartColors = {
   success: '#10b981',
   error: '#ef4444',
   warning: '#f59e0b',
-  neutral: '#6b7280',
-  brand: '#2563eb',
+  neutral: '#78716c',
+  brand: '#256b4a',
 };
 
 export const chartFont =
