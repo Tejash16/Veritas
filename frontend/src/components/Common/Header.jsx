@@ -56,9 +56,9 @@ const Header = ({ user, onLogout }) => {
         onClick={() => go(item.path)}
         className={cn(
           'flex items-center gap-2 rounded-lg text-sm font-medium transition-all duration-200',
-          'focus:outline-none focus:ring-2 focus:ring-brand-600 focus:ring-offset-2',
+          'focus:outline-none focus:ring-2 focus:ring-accent-400 focus:ring-offset-2 focus:ring-offset-brand-900',
           mobile ? 'w-full px-3 py-2.5' : 'px-3 py-2',
-          isActive ? 'bg-brand-50 text-brand-600' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900',
+          isActive ? 'bg-brand-600 text-white' : 'text-brand-100 hover:bg-white/10 hover:text-white',
         )}
         aria-label={`Navigate to ${item.label}`}
       >
@@ -69,7 +69,7 @@ const Header = ({ user, onLogout }) => {
   };
 
   return (
-    <header className="sticky top-0 z-50 bg-white border-b border-gray-200 shadow-sm">
+    <header className="sticky top-0 z-50 bg-brand-900 border-b border-brand-800 shadow-sm">
       <div className="w-full px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-14 sm:h-16">
           {/* Logo and Navigation */}
@@ -77,7 +77,7 @@ const Header = ({ user, onLogout }) => {
             {/* Mobile menu toggle */}
             <button
               onClick={() => setMobileOpen((v) => !v)}
-              className="md:hidden p-2 -ml-2 rounded-lg text-gray-600 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-600"
+              className="md:hidden p-2 -ml-2 rounded-lg text-brand-100 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-accent-400"
               aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={mobileOpen}
             >
@@ -87,13 +87,13 @@ const Header = ({ user, onLogout }) => {
             {/* Logo */}
             <button
               onClick={() => go('/')}
-              className="flex items-center gap-2 sm:gap-3 hover:opacity-80 transition-opacity duration-200 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:ring-offset-2 rounded-lg"
+              className="flex items-center gap-2 sm:gap-3 hover:opacity-80 transition-opacity duration-200 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:ring-offset-2 focus:ring-offset-brand-900 rounded-lg"
               aria-label="Go to home"
             >
-              <div className="w-8 h-8 sm:w-9 sm:h-9 bg-gradient-to-br from-brand-600 to-brand-500 rounded-lg flex items-center justify-center text-white text-base sm:text-lg font-bold">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 bg-accent-400 rounded-lg flex items-center justify-center text-brand-950 text-base sm:text-lg font-bold">
                 {BRAND.monogram}
               </div>
-              <span className="hidden sm:block text-base sm:text-lg font-semibold text-gray-900 tracking-tight leading-tight">
+              <span className="hidden sm:block text-base sm:text-lg font-semibold text-white tracking-tight leading-tight">
                 {BRAND.appName}
               </span>
             </button>
@@ -107,22 +107,22 @@ const Header = ({ user, onLogout }) => {
             <div className="relative" ref={menuRef}>
               <button
                 onClick={() => setMenuOpen((v) => !v)}
-                className="flex items-center gap-2 sm:gap-3 px-2 sm:px-3 py-1.5 sm:py-2 bg-gray-50 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-600 focus:ring-offset-2"
+                className="flex items-center gap-2 sm:gap-3 px-2 sm:px-3 py-1.5 sm:py-2 bg-white/10 border border-white/15 rounded-lg hover:bg-white/15 transition-colors focus:outline-none focus:ring-2 focus:ring-accent-400 focus:ring-offset-2 focus:ring-offset-brand-900"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-label="User menu"
               >
-                <div className="w-7 h-7 sm:w-8 sm:h-8 bg-gradient-to-br from-brand-600 to-brand-500 rounded-md flex items-center justify-center flex-shrink-0">
-                  <User className="w-4 h-4 text-white" />
+                <div className="w-7 h-7 sm:w-8 sm:h-8 bg-accent-400 rounded-md flex items-center justify-center flex-shrink-0">
+                  <User className="w-4 h-4 text-brand-950" />
                 </div>
                 <div className="hidden sm:flex flex-col items-start" title={displayName}>
-                  <span className="text-sm font-semibold text-gray-900 leading-tight max-w-[8rem] truncate">
+                  <span className="text-sm font-semibold text-white leading-tight max-w-[8rem] truncate">
                     {displayName}
                   </span>
-                  <span className="text-xs text-gray-500 leading-tight capitalize">{user.role}</span>
+                  <span className="text-xs text-brand-200 leading-tight capitalize">{user.role}</span>
                 </div>
                 <ChevronDown
-                  className={cn('w-4 h-4 text-gray-400 transition-transform', menuOpen && 'rotate-180')}
+                  className={cn('w-4 h-4 text-brand-200 transition-transform', menuOpen && 'rotate-180')}
                 />
               </button>
 
@@ -163,7 +163,7 @@ const Header = ({ user, onLogout }) => {
 
       {/* Mobile navigation panel */}
       {mobileOpen && (
-        <nav className="md:hidden border-t border-gray-200 bg-white px-4 py-3 space-y-1">
+        <nav className="md:hidden border-t border-brand-800 bg-brand-900 px-4 py-3 space-y-1">
           {navigationItems.map((item) => navButton(item, true))}
         </nav>
       )}

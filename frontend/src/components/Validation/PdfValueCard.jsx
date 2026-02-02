@@ -8,7 +8,7 @@ const PdfValueCard = ({ value, isSelected, onSelect }) => (
     onClick={() => onSelect(value.id)}
     className={cn(
       'px-6 py-4 border-b border-gray-200 cursor-pointer transition-colors bg-white',
-      isSelected ? 'border-l-4 border-l-brand-600 bg-brand-50/30' : 'hover:bg-gray-50/50',
+      isSelected ? 'border-l-4 border-l-brand-600 bg-accent-50' : 'hover:bg-gray-50/50',
     )}
   >
     <div className="flex items-start justify-between">

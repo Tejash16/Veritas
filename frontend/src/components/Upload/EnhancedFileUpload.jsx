@@ -3,21 +3,24 @@ import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload, CheckCircle, X, FileText, Table, Brain,
-  ArrowRight, AlertTriangle
+  ArrowRight, AlertTriangle, ArrowLeftRight
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import apiService from '../../services/api';
 import { BRAND } from '../../config/branding.js';
+import { RECONCILIATION_TYPES } from '../../config/reconciliationTypes.js';
 import Card, { CardHeader } from '../ui/Card';
-import PageHeader from '../ui/PageHeader';
 import Button from '../ui/Button';
-import Badge, { sessionStatusVariant } from '../ui/Badge';
+import Badge from '../ui/Badge';
 import Spinner from '../ui/Spinner';
+import SelectableCard from '../ui/SelectableCard';
 
-// Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
+// Polling bounds: give up after 5 consecutive failed polls, or when the
+// worker reports no progress change for 10 minutes (embedding is quota-paced
+// server-side, so total time is unbounded — only a stall means failure).
 const POLL_INTERVAL_MS = 7000;
-const POLL_DEADLINE_MS = 10 * 60 * 1000;
+const POLL_STALL_MS = 10 * 60 * 1000;
 const MAX_CONSECUTIVE_ERRORS = 5;
 
 const PROCESS_STEPS = [
@@ -25,6 +28,62 @@ const PROCESS_STEPS = [
   { icon: Brain, title: 'AI extraction', description: 'Values extracted with full context' },
   { icon: CheckCircle, title: 'Review & audit', description: 'Verify findings interactively' },
 ];
+
+// One side of the document pair: overline label, dropzone box, staged-file row.
+const DropSlot = ({ dropzone, file, overline, label, hint, kind, disabled, onClear }) => {
+  const { getRootProps, getInputProps, isDragActive } = dropzone;
+  const isPdf = kind === 'pdf';
+  const SlotIcon = isPdf ? FileText : Table;
+  return (
+    <div>
+      <p className="text-[11px] font-semibold tracking-widest uppercase text-gray-400 mb-2">
+        {overline}
+      </p>
+      <div
+        {...getRootProps()}
+        className={`border-2 border-dashed rounded-lg p-6 min-h-[136px] flex items-center justify-center transition-all duration-150 ${disabled
+          ? 'border-gray-200 bg-gray-50 opacity-60 cursor-not-allowed'
+          : isDragActive
+            ? 'border-brand-600 bg-accent-50 cursor-pointer'
+            : 'border-gray-300 bg-white hover:border-brand-400 cursor-pointer'
+          }`}
+      >
+        <input {...getInputProps()} />
+        {file ? (
+          <div className="flex items-center gap-3 text-left w-full">
+            <div className={`flex-shrink-0 p-2 rounded-lg ${isPdf ? 'bg-error-50' : 'bg-success-50'}`}>
+              <SlotIcon className={`h-5 w-5 ${isPdf ? 'text-error-600' : 'text-success-600'}`} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-gray-900 truncate">{file.name}</p>
+              <p className="text-xs text-gray-500">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
+            </div>
+            {!disabled && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onClear(); }}
+                className="flex-shrink-0 p-1.5 text-gray-400 hover:text-error-600 hover:bg-error-50 rounded-lg transition-colors duration-150"
+                aria-label={`Remove ${isPdf ? 'PDF' : 'Excel'} file`}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center justify-center w-10 h-10 bg-gray-100 rounded-lg">
+              <Upload className="h-5 w-5 text-gray-500" />
+            </div>
+            <p className="text-sm font-medium text-gray-900">
+              {isDragActive ? 'Drop file here' : label}
+            </p>
+            <p className="text-xs text-gray-500">{hint}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
 
 const EnhancedFileUpload = () => {
   const navigate = useNavigate();
@@ -38,47 +97,22 @@ const EnhancedFileUpload = () => {
   // NEW: local staging before hitting backend
   const [staged, setStaged] = useState({ pdf: null, excel: null });
 
+  // Reconciliation category — only enabled types run the real pipeline
+  const [selectedType, setSelectedType] = useState('reporting-source');
+  const activeType = RECONCILIATION_TYPES.find((t) => t.id === selectedType);
+  const isFunctional = activeType.enabled;
+
   // Processing status state
   const [processingStatus, setProcessingStatus] = useState(null);
   const [processingError, setProcessingError] = useState(null);
   const pollingIntervalRef = useRef(null);
   const pollStartRef = useRef(null);
+  const lastProgressRef = useRef(null);
   const consecutiveErrorsRef = useRef(0);
 
   // Compute presence from staged files
   const hasPDF = !!staged.pdf;
   const hasExcel = !!staged.excel;
-
-  // File pick handling (stage locally, do NOT call backend here)
-  const onDrop = useCallback(async (acceptedFiles) => {
-    if (acceptedFiles.length === 0) return;
-
-    const next = { ...staged };
-
-    for (const f of acceptedFiles) {
-      const name = (f.name || '').toLowerCase();
-      const type = (f.type || '').toLowerCase();
-      const ext = name.split('.').pop();
-
-      const isPDF = type === 'application/pdf' || ext === 'pdf';
-      const isExcel =
-        type.startsWith('application/vnd.ms-excel') ||
-        type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-        ['xls', 'xlsx', 'xlsm'].includes(ext);
-
-      if (isPDF) {
-        if (next.pdf) { toast.error('Only one PDF can be uploaded'); continue; }
-        next.pdf = f;
-      } else if (isExcel) {
-        if (next.excel) { toast.error('Only one Excel file can be uploaded'); continue; }
-        next.excel = f;
-      } else {
-        toast.error(`Unsupported file: ${f.name}`);
-      }
-    }
-
-    setStaged(next);
-  }, [staged]);
 
   // Keep this helper for server upload (used once when starting)
   const uploadFiles = async (files) => {
@@ -126,6 +160,13 @@ const EnhancedFileUpload = () => {
       consecutiveErrorsRef.current = 0;
       setProcessingStatus(status);
 
+      // Any change in reported progress resets the stall clock
+      const progressKey = JSON.stringify(status.progress ?? null);
+      if (progressKey !== lastProgressRef.current) {
+        lastProgressRef.current = progressKey;
+        pollStartRef.current = Date.now();
+      }
+
       // If processing is complete, stop polling and navigate
       if (status.status === 'completed') {
         stopPolling();
@@ -135,15 +176,15 @@ const EnhancedFileUpload = () => {
       } else if (status.status === 'failed') {
         failProcessing(status.error || status.progress?.message || 'Processing failed');
         toast.error(status.error || 'Processing failed');
-      } else if (Date.now() - pollStartRef.current > POLL_DEADLINE_MS) {
-        failProcessing('Processing timed out. The server may be overloaded — please try again later.');
+      } else if (Date.now() - pollStartRef.current > POLL_STALL_MS) {
+        failProcessing('Processing stalled — no progress from the server for 10 minutes. Please try again later.');
       }
     } catch (error) {
       console.error('Error polling status:', error);
       consecutiveErrorsRef.current += 1;
       if (
         consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
-        Date.now() - pollStartRef.current > POLL_DEADLINE_MS
+        Date.now() - pollStartRef.current > POLL_STALL_MS
       ) {
         failProcessing('Lost connection to the server while processing. Please try again.');
       }
@@ -176,8 +217,9 @@ const EnhancedFileUpload = () => {
       // Queue processing for that session (202 — the worker picks up the job)
       await apiService.processDocuments(sid);
 
-      // Start polling for status, bounded by deadline + consecutive-error cap
+      // Start polling for status, bounded by stall detection + consecutive-error cap
       pollStartRef.current = Date.now();
+      lastProgressRef.current = null;
       consecutiveErrorsRef.current = 0;
       pollingIntervalRef.current = setInterval(() => {
         pollProcessingStatus(sid);
@@ -191,64 +233,39 @@ const EnhancedFileUpload = () => {
     }
   };
 
-  // Remove staged or server files
-  const removeFile = (fileId) => {
-    // For locally staged items we use synthetic ids: 'staged-pdf' / 'staged-excel'
-    if (fileId === 'staged-pdf') {
-      setStaged(prev => ({ ...prev, pdf: null }));
-      return;
-    }
-    if (fileId === 'staged-excel') {
-      setStaged(prev => ({ ...prev, excel: null }));
-      return;
-    }
-
-    // If ever showing server docs (after upload), allow clearing UI state
-    setUploadedFiles(prev => {
-      const next = prev.filter(file => file.id !== fileId);
-      if (next.length === 0) setSessionId(null);
-      return next;
-    });
+  const clearFiles = () => {
+    setStaged({ pdf: null, excel: null });
+    setUploadedFiles([]);
+    setSessionId(null);
   };
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
+  // Two typed dropzones feeding staged.{excel,pdf}; dropping again replaces
+  const zonesDisabled = uploading || processing || !isFunctional;
+  const onRejected = useCallback((rejections) => {
+    rejections.forEach((r) => toast.error(`Unsupported file: ${r.file.name}`));
+  }, []);
+
+  const excelDrop = useDropzone({
+    onDrop: (files) => files[0] && setStaged((prev) => ({ ...prev, excel: files[0] })),
+    onDropRejected: onRejected,
     accept: {
-      'application/pdf': ['.pdf'],
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
       'application/vnd.ms-excel': ['.xls'],
-      'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm']
+      'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'],
     },
-    disabled: uploading || processing || (hasPDF && hasExcel)
+    maxFiles: 1,
+    multiple: false,
+    disabled: zonesDisabled,
   });
 
-  // Build a list to render (prefer staged before server docs)
-  const stagedList = [
-    staged.pdf && { id: 'staged-pdf', filename: staged.pdf.name, file_size: staged.pdf.size, document_type: 'pdf' },
-    staged.excel && { id: 'staged-excel', filename: staged.excel.name, file_size: staged.excel.size, document_type: 'excel' },
-  ].filter(Boolean);
-
-  const showList = (stagedList.length > 0) ? stagedList : uploadedFiles;
-
-  // Per-file status driven by the existing upload/processing state
-  const fileStatus = processingError
-    ? 'failed'
-    : (uploading || processing)
-      ? 'processing'
-      : 'uploaded';
-  const fileStatusLabel = processingError
-    ? 'Failed'
-    : uploading
-      ? 'Uploading'
-      : processing
-        ? 'Processing'
-        : 'Ready';
-  const fileProgressPct = processingError ? 100 : (uploading || processing) ? 60 : 100;
-  const fileBarColor = processingError
-    ? 'bg-error-600'
-    : (uploading || processing)
-      ? 'bg-warning-500'
-      : 'bg-success-600';
+  const pdfDrop = useDropzone({
+    onDrop: (files) => files[0] && setStaged((prev) => ({ ...prev, pdf: files[0] })),
+    onDropRejected: onRejected,
+    accept: { 'application/pdf': ['.pdf'] },
+    maxFiles: 1,
+    multiple: false,
+    disabled: zonesDisabled,
+  });
 
   return (
     <>
@@ -324,163 +341,87 @@ const EnhancedFileUpload = () => {
       )}
 
       <div className="min-h-screen bg-gray-50">
-        <div className="max-w-6xl mx-auto px-4 py-8 sm:py-12">
-          <PageHeader
-            icon={Upload}
-            title="Upload documents"
-            subtitle="Upload your presentation and source files for automated validation"
-          />
+        <div className="max-w-4xl mx-auto px-4 py-8 sm:py-12">
+          {/* Heading */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold tracking-widest uppercase text-brand-600">
+              New reconciliation
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-gray-900">
+              What would you like to reconcile?
+            </h1>
+            <p className="text-sm text-gray-500">
+              Pick a document pair, then upload both sides for automated verification.
+            </p>
+          </div>
 
-          {/* Upload Zone (single combined dropzone — files are routed by type on drop) */}
-          <Card padded={false}>
+          {/* Reconciliation type cards */}
+          <div role="radiogroup" aria-label="Reconciliation type" className="grid sm:grid-cols-2 gap-3 mt-6">
+            {RECONCILIATION_TYPES.map((type) => (
+              <SelectableCard
+                key={type.id}
+                icon={type.icon}
+                title={type.title}
+                subtitle={type.subtitle}
+                selected={selectedType === type.id}
+                onSelect={() => setSelectedType(type.id)}
+              />
+            ))}
+          </div>
+
+          {/* Upload panel for the selected type */}
+          <Card padded={false} className="mt-6">
             <CardHeader
-              icon={Upload}
-              title="File upload"
-              subtitle="One PDF presentation and one Excel source file"
+              icon={activeType.icon}
+              title={activeType.title}
+              subtitle={`Upload the ${activeType.sourceLabel.toLowerCase()} and the ${activeType.verifyLabel.toLowerCase()} to compare.`}
+              actions={!isFunctional && <Badge variant="accent">Coming soon</Badge>}
             />
-            <div className="p-6">
-              <div
-                {...getRootProps()}
-                className={`border-2 border-dashed rounded-lg p-8 sm:p-12 text-center cursor-pointer transition-all duration-150 ${isDragActive
-                  ? 'border-brand-600 bg-brand-50'
-                  : 'border-gray-300 bg-white hover:border-brand-400'
-                  } ${(uploading || processing || (hasPDF && hasExcel)) ? 'pointer-events-none opacity-50' : ''}`}
-              >
-                <input {...getInputProps()} />
-                {uploading ? (
-                  <div className="py-6">
-                    <Spinner size="xl" text="Uploading..." />
-                  </div>
-                ) : showList.length > 0 ? (
-                  <div className="space-y-3">
-                    <div className="inline-flex items-center justify-center w-12 h-12 bg-success-100 rounded-lg">
-                      <CheckCircle className="h-6 w-6 text-success-700" />
-                    </div>
-                    <div>
-                      <p className="text-base font-medium text-gray-900 mb-1">
-                        {hasPDF && hasExcel ? 'Files Ready' : 'File Uploaded'}
-                      </p>
-                      <p className="text-sm text-gray-600">
-                        {hasPDF && hasExcel
-                          ? 'All required files uploaded. Review below and start analysis.'
-                          : 'Upload the remaining file to proceed.'}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="inline-flex items-center justify-center w-12 h-12 bg-gray-100 rounded-lg">
-                      <Upload className="h-6 w-6 text-gray-600" />
-                    </div>
-                    <div className="space-y-1">
-                      <p className="text-base font-medium text-gray-900">
-                        {isDragActive ? 'Drop files here' : 'Select files to upload'}
-                      </p>
-                      <p className="text-sm text-gray-500">
-                        Drag and drop or click to browse
-                      </p>
-                    </div>
-                    <div className="pt-4 mt-4 border-t border-gray-200">
-                      <div className="flex items-center justify-center gap-6 text-xs text-gray-600">
-                        <div className="flex items-center gap-1.5">
-                          <FileText className="h-3.5 w-3.5 text-error-600" />
-                          <span>PDF Presentation</span>
-                        </div>
-                        <div className="w-px h-4 bg-gray-300"></div>
-                        <div className="flex items-center gap-1.5">
-                          <Table className="h-3.5 w-3.5 text-success-600" />
-                          <span>Excel Spreadsheet (.xlsx, .xls, .xlsm)</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
+            <div className="p-6 grid sm:grid-cols-[1fr_auto_1fr] gap-4 items-center">
+              <DropSlot
+                dropzone={excelDrop}
+                file={staged.excel}
+                overline="Source"
+                label={activeType.sourceLabel}
+                hint={activeType.sourceHint}
+                kind="excel"
+                disabled={zonesDisabled}
+                onClear={() => setStaged((prev) => ({ ...prev, excel: null }))}
+              />
+              <div className="hidden sm:flex items-center justify-center text-gray-400 pt-6">
+                <ArrowLeftRight className="h-5 w-5" />
               </div>
+              <DropSlot
+                dropzone={pdfDrop}
+                file={staged.pdf}
+                overline="To verify"
+                label={activeType.verifyLabel}
+                hint={activeType.verifyHint}
+                kind="pdf"
+                disabled={zonesDisabled}
+                onClear={() => setStaged((prev) => ({ ...prev, pdf: null }))}
+              />
             </div>
-          </Card>
-
-          {/* Staged Files */}
-          {showList.length > 0 && (
-            <Card padded={false} className="mt-6">
-              <CardHeader icon={FileText} title="Staged documents" />
-              <div className="divide-y divide-gray-100">
-                {showList.map((file) => (
-                  <div key={file.id} className="px-6 py-4 hover:bg-gray-50 transition-colors duration-100">
-                    <div className="flex items-center gap-4">
-                      {/* File Icon */}
-                      <div className={`flex-shrink-0 p-2 rounded-lg ${file.document_type === 'pdf'
-                        ? 'bg-error-50'
-                        : 'bg-success-50'
-                        }`}>
-                        {file.document_type === 'pdf' ? (
-                          <FileText className="h-5 w-5 text-error-600" />
-                        ) : (
-                          <Table className="h-5 w-5 text-success-600" />
-                        )}
-                      </div>
-
-                      {/* File Info */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-3 mb-1.5">
-                          <p className="text-sm font-medium text-gray-900 truncate">{file.filename}</p>
-                          <Badge variant={sessionStatusVariant[fileStatus]}>{fileStatusLabel}</Badge>
-                        </div>
-                        <div className="flex items-center gap-4 text-xs text-gray-500 mb-2">
-                          <span>{(((file.file_size ?? 0) / 1024 / 1024).toFixed(2))} MB</span>
-                          <span className="w-px h-3 bg-gray-300"></span>
-                          <span className="uppercase">{file.document_type}</span>
-                        </div>
-                        <div className="w-full bg-gray-100 rounded-full h-1.5">
-                          <div
-                            className={`h-1.5 rounded-full transition-all duration-300 ${fileBarColor}`}
-                            style={{ width: `${fileProgressPct}%` }}
-                          ></div>
-                        </div>
-                      </div>
-
-                      {/* Remove Button */}
-                      <button
-                        onClick={() => removeFile(file.id)}
-                        className="flex-shrink-0 p-2 text-gray-400 hover:text-error-600 hover:bg-error-50 rounded-lg transition-colors duration-150 disabled:opacity-40"
-                        disabled={processing}
-                        aria-label="Remove file"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {/* Actions */}
-          {(hasPDF || hasExcel) && (
-            <div className="mt-6 flex flex-col-reverse sm:flex-row justify-between items-center gap-4">
+            <div className="flex flex-col-reverse sm:flex-row justify-between items-center gap-4 border-t border-gray-200 px-6 py-4">
               <Button
-                variant="secondary"
+                variant="ghost"
                 className="w-full sm:w-auto"
-                disabled={processing}
-                onClick={() => {
-                  setStaged({ pdf: null, excel: null });
-                  setUploadedFiles([]);
-                  setSessionId(null);
-                }}
+                disabled={processing || (!hasPDF && !hasExcel)}
+                onClick={clearFiles}
               >
                 Clear files
               </Button>
-
               <Button
                 className="w-full sm:w-auto"
                 size="lg"
                 onClick={startComprehensiveProcessing}
-                disabled={processing || uploading || !hasPDF || !hasExcel}
+                disabled={processing || uploading || !hasPDF || !hasExcel || !isFunctional}
               >
                 <span>Start validation analysis</span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
-          )}
+          </Card>
 
           {/* Process Strip */}
           <div className="mt-10 grid sm:grid-cols-3 gap-4">

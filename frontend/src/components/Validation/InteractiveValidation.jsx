@@ -15,8 +15,11 @@ import PdfValuesPanel from './PdfValuesPanel';
 import DirectAuditPanel from './DirectAuditPanel';
 
 // Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
+// Give up after 5 consecutive failed polls, or when the worker reports no
+// progress change for 10 minutes (AI calls are quota-paced server-side, so
+// total time is unbounded — only a stall means failure).
 const AUDIT_POLL_INTERVAL_MS = 10000;
-const AUDIT_POLL_DEADLINE_MS = 10 * 60 * 1000;
+const AUDIT_POLL_STALL_MS = 10 * 60 * 1000;
 const MAX_CONSECUTIVE_ERRORS = 5;
 
 const ComprehensiveValidation = () => {
@@ -36,6 +39,7 @@ const ComprehensiveValidation = () => {
   const [auditError, setAuditError] = useState(null);
   const pollingIntervalRef = useRef(null);
   const auditPollStartRef = useRef(null);
+  const lastAuditProgressRef = useRef(null);
   const auditErrorsRef = useRef(0);
 
   // Preview pages: fetched as blobs (authed), cached as object URLs per page
@@ -401,6 +405,13 @@ const ComprehensiveValidation = () => {
       auditErrorsRef.current = 0;
       setAuditStatus(statusResponse);
 
+      // Any change in reported progress resets the stall clock
+      const progressKey = JSON.stringify(statusResponse.progress ?? null);
+      if (progressKey !== lastAuditProgressRef.current) {
+        lastAuditProgressRef.current = progressKey;
+        auditPollStartRef.current = Date.now();
+      }
+
       // Check if audit is completed
       if (statusResponse.status === 'completed') {
         stopAuditPolling();
@@ -424,15 +435,15 @@ const ComprehensiveValidation = () => {
       } else if (statusResponse.status === 'failed') {
         failAudit(statusResponse.error || 'Audit processing failed');
         toast.error(statusResponse.error || 'Audit processing failed');
-      } else if (Date.now() - auditPollStartRef.current > AUDIT_POLL_DEADLINE_MS) {
-        failAudit('Audit timed out. The server may be overloaded — please try again later.');
+      } else if (Date.now() - auditPollStartRef.current > AUDIT_POLL_STALL_MS) {
+        failAudit('Audit stalled — no progress from the server for 10 minutes. Please try again later.');
       }
     } catch (error) {
       console.error('Polling error:', error);
       auditErrorsRef.current += 1;
       if (
         auditErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
-        Date.now() - auditPollStartRef.current > AUDIT_POLL_DEADLINE_MS
+        Date.now() - auditPollStartRef.current > AUDIT_POLL_STALL_MS
       ) {
         failAudit('Lost connection to the server during the audit. Please try again.');
       }
@@ -457,8 +468,9 @@ const ComprehensiveValidation = () => {
 
       toast.success('Audit started! Processing in progress...');
 
-      // Start polling, bounded by deadline + consecutive-error cap
+      // Start polling, bounded by stall detection + consecutive-error cap
       auditPollStartRef.current = Date.now();
+      lastAuditProgressRef.current = null;
       auditErrorsRef.current = 0;
       pollingIntervalRef.current = setInterval(() => {
         pollAuditStatus(newAuditSessionId);
