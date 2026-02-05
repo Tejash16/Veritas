@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     # Vertex quota "online prediction requests per base model per minute" is 5
     # on unupgradable projects — pace embed calls client-side to stay under it.
     EMBED_REQUESTS_PER_MINUTE: int = 5
+    # The same 5 RPM quota applies to the Gemini generation model (separate
+    # per-base-model bucket) — pace generate calls client-side too.
+    GEN_REQUESTS_PER_MINUTE: int = 5
+    # gemini-2.5-pro spends thinking tokens from the same max_output_tokens
+    # budget; bound it so value-dense pages don't truncate mid-JSON.
+    # -1 = provider dynamic default (thinking cannot be fully disabled on pro).
+    GEMINI_THINKING_BUDGET: int = 8192
 
     # Application
     DEBUG: bool = False
