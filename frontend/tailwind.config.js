@@ -6,15 +6,41 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
-      // Semantic aliases over the stock palette: brand-600 renders identically
-      // to the blue-600 the app always used, so restyles are pure renames.
+      // Semantic tokens for the DocRack theme: deep-green brand, lime accent,
+      // warm stone neutrals with a cream 50. Raw hexes for chart.js live in
+      // src/theme/chartColors.js — keep the two in sync.
       colors: {
-        brand: colors.blue,
-        success: colors.green,
+        brand: {
+          50: '#eef6f1',
+          100: '#d9ebe1',
+          200: '#b5d7c5',
+          300: '#8abda3',
+          400: '#5aa07e',
+          500: '#38845f',
+          600: '#256b4a',
+          700: '#1b5539',
+          800: '#124530',
+          900: '#0d3b2e',
+          950: '#07251d',
+        },
+        accent: {
+          50: '#f8fce8',
+          100: '#eff9c8',
+          200: '#def39a',
+          300: '#cdec66',
+          400: '#b5e942',
+          500: '#9ed322',
+          600: '#7ca815',
+          700: '#5d7f12',
+          800: '#4a6414',
+          900: '#3e5416',
+          950: '#202e07',
+        },
+        gray: { ...colors.stone, 50: '#faf9f5' },
+        success: colors.emerald,
         warning: colors.amber,
         error: colors.red,
         info: colors.sky,
-        accent: colors.purple,
       },
       fontFamily: {
         sans: [
