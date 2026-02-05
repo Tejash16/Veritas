@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, insert
 from app.core.config import get_settings
 from app.db.models import Embedding
 from app.db.session import SessionLocal
-from app.services.ai.client import get_embed_client, retry_embed
+from app.services.ai.client import get_embed_client, retry_vertex_quota
 
 logger = structlog.get_logger()
 
@@ -57,7 +57,7 @@ def l2_normalize(v: np.ndarray) -> np.ndarray:
     return v / norm
 
 
-@retry_embed
+@retry_vertex_quota
 def _embed_batch_once(batch: list[str], task_type: str) -> list[np.ndarray]:
     _throttle_embed_call()
     settings = get_settings()

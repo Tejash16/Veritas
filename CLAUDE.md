@@ -61,8 +61,9 @@ History/, Admin/, Auth/, Common/, Viewer/) · `services/api.js` · `hooks/` · `
 
 ## Gotchas
 
-- Vertex quotas on fresh GCP projects throttle gemini-2.5-pro; tenacity backoff +
-  semaphore(2) mitigate, but sustained 429s mean a quota-increase request.
+- Vertex quotas on fresh GCP projects are 5 RPM per base model; generation and embedding
+  calls are RPM-throttled client-side (`GEN_REQUESTS_PER_MINUTE` / `EMBED_REQUESTS_PER_MINUTE`)
+  with minute-spanning tenacity retries. Sustained 429s at the defaults mean lowering those.
 - `secrets/sa.json` is mounted read-only at `/secrets/sa.json`; on Linux hosts
   `chmod 644 secrets/sa.json` so the non-root container user can read it.
 - Windows dev: the filesystem is case-insensitive — never create case-variant paths

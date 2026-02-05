@@ -287,6 +287,9 @@ class AuditService:
             [prompt],
             AuditBatchResponse,
             context=f"audit_batch_{batch_num}",
+            # Truncated batches salvage their complete items; the padding
+            # loop below back-fills the rest as unverifiable.
+            salvage_list_field="batch_results",
         )
         batch_results = parsed.model_dump()["batch_results"]
 

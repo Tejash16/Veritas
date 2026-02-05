@@ -14,6 +14,10 @@ from app.services.ai.schemas import PageExtraction
 
 logger = structlog.get_logger()
 
+# Sequential re-try passes over pages that failed the parallel run. One is
+# enough: each attempt already spans minutes of tenacity backoff internally.
+PAGE_RETRY_PASSES = 1
+
 
 class PdfAnalysisService:
     """Per-page PDF value extraction via Gemini structured output.
@@ -62,38 +66,34 @@ class PdfAnalysisService:
                     db_session.commit()
                     logger.info(f"✓ Initial status committed: {total_pages} pages to process")
 
-            # Process pages with immediate progress updates
+            # Process pages with immediate progress updates. Failures propagate —
+            # gather collects them and the retry pass below gets a second shot.
             async def process_page_with_progress(page, page_num):
                 """Process a single page and update database immediately"""
-                try:
-                    page_data = await self._extract_page_with_coordinates(page, page_num)
+                page_data = await self._extract_page_with_coordinates(page, page_num)
 
-                    # Update progress immediately after this page is done
-                    if db_session and session_id and len(page_data.get('extracted_values', [])) > 0:
-                        # Use lock to safely modify shared list and database
-                        with page_analyses_lock:
-                            page_analyses.append(page_data)
+                # Use lock to safely modify shared list and database
+                with page_analyses_lock:
+                    page_analyses.append(page_data)
 
-                            from app.db.models import AuditSession, merge_result
-                            session = db_session.query(AuditSession).filter(
-                                AuditSession.id == session_id
-                            ).first()
-                            if session:
-                                # pages_completed is monotonically increasing
-                                total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
-                                session.progress = len(page_analyses)
-                                merge_result(session, {"progress": {
-                                    "pages_completed": len(page_analyses),
-                                    "pdf_values_extracted": total_values,
-                                    "message": f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)",
-                                }})
-                                db_session.commit()
-                                logger.info(f"✓ Progress committed: {len(page_analyses)}/{total_pages} pages, {total_values} values")
+                    if db_session and session_id:
+                        from app.db.models import AuditSession, merge_result
+                        session = db_session.query(AuditSession).filter(
+                            AuditSession.id == session_id
+                        ).first()
+                        if session:
+                            # pages_completed is monotonically increasing
+                            total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
+                            session.progress = len(page_analyses)
+                            merge_result(session, {"progress": {
+                                "pages_completed": len(page_analyses),
+                                "pdf_values_extracted": total_values,
+                                "message": f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)",
+                            }})
+                            db_session.commit()
+                            logger.info(f"✓ Progress committed: {len(page_analyses)}/{total_pages} pages, {total_values} values")
 
-                    return page_data
-                except Exception as e:
-                    logger.error(f"Page {page_num} extraction failed: {e}")
-                    return e
+                return page_data
 
             # Create tasks for parallel processing with immediate updates
             tasks = []
@@ -104,18 +104,37 @@ class PdfAnalysisService:
             # Execute all pages in parallel
             page_results = await asyncio.gather(*tasks, return_exceptions=True)
 
-            # Add any pages that weren't added yet (those with no values)
-            with page_analyses_lock:
-                for page_data in page_results:
-                    if isinstance(page_data, Exception):
-                        continue
-                    if page_data not in page_analyses and len(page_data.get('extracted_values', [])) == 0:
-                        page_analyses.append(page_data)
+            # Sequential bounded retry for failed pages — each attempt already
+            # carries a full minute-spanning tenacity budget of its own.
+            failed = [
+                (i + 1, r) for i, r in enumerate(page_results)
+                if isinstance(r, BaseException)
+            ]
+            for _ in range(PAGE_RETRY_PASSES):
+                if not failed:
+                    break
+                still_failed = []
+                for page_num, exc in failed:
+                    logger.warning(f"Retrying page {page_num} after failure: {exc}")
+                    try:
+                        await process_page_with_progress(doc[page_num - 1], page_num)
+                    except Exception as e:
+                        still_failed.append((page_num, e))
+                failed = still_failed
 
             doc.close()
 
+            # Silent partial results are how values go missing unnoticed —
+            # if any page is still failing, fail the job loudly instead.
+            if failed:
+                failed_nums = sorted(n for n, _ in failed)
+                raise RuntimeError(
+                    f"PDF extraction failed for {len(failed)} of {total_pages} pages "
+                    f"(pages {failed_nums}): {failed[0][1]}"
+                )
+
             # Synthesize complete document analysis
-            comprehensive_data = self._synthesize_document_analysis(page_analyses)
+            comprehensive_data = self._synthesize_document_analysis(page_analyses, total_pages)
 
             # Final status update
             if db_session and session_id:
@@ -195,6 +214,7 @@ class PdfAnalysisService:
                         [prompt, image],
                         PageExtraction,
                         context=f"page_{page_num}",
+                        salvage_list_field="extracted_values",
                     ),
                 )
 
@@ -210,13 +230,10 @@ class PdfAnalysisService:
             return result
 
         except Exception as e:
+            # Propagate — a swallowed page silently loses its values. The
+            # caller retries the page and fails the job if it stays broken.
             logger.error(f"Page {page_num} extraction failed: {e}")
-            return {
-                "page_number": page_num,
-                "page_dimensions": {"width": 800, "height": 600},
-                "extracted_values": [],
-                "error": str(e)
-            }
+            raise
 
     def _validate_and_enhance_coordinates(self, result: Dict, image_size: Tuple[int, int]) -> Dict:
         """Clamp bounding boxes into range and derive center points."""
@@ -255,7 +272,7 @@ class PdfAnalysisService:
 
         return result
 
-    def _synthesize_document_analysis(self, page_analyses: List[Dict]) -> Dict[str, Any]:
+    def _synthesize_document_analysis(self, page_analyses: List[Dict], total_pages: int) -> Dict[str, Any]:
         """Combine per-page extractions into the document-level result shape."""
         all_values = []
         for page in page_analyses:
@@ -266,7 +283,8 @@ class PdfAnalysisService:
 
         synthesis = {
             "document_summary": {
-                "total_pages": len(page_analyses),
+                "total_pages": total_pages,
+                "pages_analyzed": len(page_analyses),
                 "document_type": "financial_presentation"
             },
             "all_extracted_values": all_values,
@@ -275,7 +293,12 @@ class PdfAnalysisService:
                 "overall_confidence": 0.8
             }
         }
-        logger.info("Document synthesis completed successfully")
+        logger.info(
+            "pdf_extraction_summary",
+            pages_ok=len(page_analyses),
+            total_pages=total_pages,
+            total_values=len(all_values),
+        )
         return synthesis
 
     def _process_page_image(self, page) -> Image.Image:

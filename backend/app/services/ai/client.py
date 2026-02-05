@@ -10,13 +10,17 @@ an executor. Retries (tenacity) apply to transient transport errors only and
 run worker-side — the API never calls Gemini after Phase 4.
 """
 
+import json
 import os
+import threading
+import time
 from functools import lru_cache
+from typing import get_args
 
 import structlog
 from google import genai
 from google.genai import errors, types
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.core.config import get_settings
@@ -73,20 +77,11 @@ def _log_retry(retry_state) -> None:
     )
 
 
-# Non-retryable errors (400 bad schema, 401/403 auth, 404 model/location) fail
-# fast — retrying them only burns minutes per job.
-retry_genai = retry(
-    retry=retry_if_exception(_is_retryable),
-    wait=wait_exponential(multiplier=2, min=2, max=60),
-    stop=stop_after_attempt(5),
-    reraise=True,
-    before_sleep=_log_retry,
-)
-
-
-# Embedding quota is per-minute (5 RPM on unupgradable projects): short waits
-# retry inside the same quota window and always lose. Waits must span minutes.
-retry_embed = retry(
+# Vertex quotas are per-minute (5 RPM per base model on unupgradable
+# projects): short waits retry inside the same quota window and always lose.
+# Waits must span minutes. Non-retryable errors (400 bad schema, 401/403
+# auth, 404 model/location) still fail fast via _is_retryable.
+retry_vertex_quota = retry(
     retry=retry_if_exception(_is_retryable),
     wait=wait_exponential(multiplier=15, min=15, max=120),
     stop=stop_after_attempt(7),
@@ -95,9 +90,110 @@ retry_embed = retry(
 )
 
 
-@retry_genai
+# GEN_REQUESTS_PER_MINUTE is a hard per-minute Vertex quota shared by every
+# generate call in this worker process — serialize the pacing across threads.
+# (Embeddings pace themselves the same way in embeddings.py; the quota bucket
+# is per base model, so the two throttles are intentionally independent.)
+_gen_throttle_lock = threading.Lock()
+_gen_next_call_at = 0.0
+
+
+def _throttle_generate_call() -> None:
+    global _gen_next_call_at
+    interval = 60.0 / max(1, get_settings().GEN_REQUESTS_PER_MINUTE)
+    with _gen_throttle_lock:
+        now = time.monotonic()
+        wait = _gen_next_call_at - now
+        _gen_next_call_at = max(now, _gen_next_call_at) + interval
+    if wait > 0:
+        logger.info("gen_throttle_wait", seconds=round(wait, 1))
+        time.sleep(wait)
+
+
+@retry_vertex_quota
 def _generate_once(model: str, contents: list, config: types.GenerateContentConfig):
+    _throttle_generate_call()
     return get_gemini_client().models.generate_content(model=model, contents=contents, config=config)
+
+
+def _response_text(response) -> str:
+    if response is None or not response.candidates:
+        return ""
+    return response.text or ""
+
+
+def _finish_reason(response):
+    if response is None or not response.candidates:
+        return None
+    return getattr(response.candidates[0], "finish_reason", None)
+
+
+def _repair_json(text: str) -> dict | None:
+    """Best-effort parse of truncated structured output.
+
+    json.loads first; otherwise walk from the first '{' tracking string/escape
+    state and a bracket stack, remember the offset after each element that
+    completes as an item of a top-level list (both our schemas are
+    {"field": [items]}), truncate there and close with "]}".
+    """
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    start = text.find("{")
+    if start == -1:
+        return None
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    last_complete_item_end = None
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack:
+                return None
+            stack.pop()
+            if stack == ["{", "["]:
+                last_complete_item_end = i + 1
+    if last_complete_item_end is None:
+        return None
+    try:
+        return json.loads(text[start:last_complete_item_end] + "]}")
+    except json.JSONDecodeError:
+        return None
+
+
+def _salvage_items(
+    data: dict | None, schema: type[BaseModel], field: str, context: str
+) -> BaseModel | None:
+    """Validate list items individually and keep the survivors."""
+    if not isinstance(data, dict) or not isinstance(data.get(field), list):
+        return None
+    item_model = get_args(schema.model_fields[field].annotation)[0]
+    kept, dropped = [], 0
+    for item in data[field]:
+        try:
+            kept.append(item_model.model_validate(item))
+        except ValidationError:
+            dropped += 1
+    if not kept:
+        return None
+    logger.warning("structured_salvage", context=context, kept=len(kept), dropped=dropped)
+    return schema.model_validate({field: kept})
 
 
 def generate_structured(
@@ -107,37 +203,54 @@ def generate_structured(
     *,
     max_output_tokens: int = 65535,
     context: str = "",
+    salvage_list_field: str | None = None,
 ) -> BaseModel:
     """Call Gemini with a pydantic response_schema and return the parsed model.
 
     response.parsed is None when the model violated the schema or the output
-    was truncated; that gets exactly one full retry (with a fresh transport
-    retry budget), then a RuntimeError — the job fails cleanly.
+    was truncated. Schema violations get exactly one full retry (with a fresh
+    transport retry budget); MAX_TOKENS truncation gets none — at temperature
+    0 an identical request truncates identically, so the retry would only burn
+    a quota slot. Either way, when salvage_list_field is set the raw text is
+    then repaired and its items validated individually, keeping the survivors.
+    Only after all of that fails does RuntimeError fail the job.
     """
+    s = get_settings()
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=schema,
         max_output_tokens=max_output_tokens,
         temperature=0.0,
+        thinking_config=(
+            types.ThinkingConfig(thinking_budget=s.GEMINI_THINKING_BUDGET)
+            if s.GEMINI_THINKING_BUDGET >= 0
+            else None
+        ),
     )
     last_response = None
+    unparsed_texts: list[str] = []  # newest first
     for attempt in (1, 2):
         response = _generate_once(model, contents, config)
-        parsed = response.parsed
-        if parsed is not None:
-            return parsed
+        if response.parsed is not None:
+            return response.parsed
         last_response = response
-        finish_reason = None
-        if response.candidates:
-            finish_reason = getattr(response.candidates[0], "finish_reason", None)
+        finish_reason = _finish_reason(response)
+        unparsed_texts.insert(0, _response_text(response))
         logger.warning(
             "structured_output_unparsed",
             context=context,
             attempt=attempt,
             finish_reason=str(finish_reason),
-            text_snippet=(response.text or "")[:500] if response.candidates else "",
+            text_snippet=unparsed_texts[0][:500],
         )
+        if "MAX_TOKENS" in str(finish_reason):
+            break
+    if salvage_list_field:
+        for text in unparsed_texts:
+            salvaged = _salvage_items(_repair_json(text), schema, salvage_list_field, context)
+            if salvaged is not None:
+                return salvaged
     raise RuntimeError(
-        f"Structured output failed twice for {context or schema.__name__} "
-        f"(finish_reason={getattr(last_response.candidates[0], 'finish_reason', None) if last_response and last_response.candidates else None})"
+        f"Structured output failed for {context or schema.__name__} "
+        f"(finish_reason={_finish_reason(last_response)})"
     )

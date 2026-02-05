@@ -10,7 +10,16 @@ Optional — no open dict fields are used (none are needed downstream).
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+# The models do double duty: pydantic exports them as the JSON schema *sent*
+# to Gemini (where the Literals usefully constrain decoding) and validates the
+# *response*. mode="before" validators loosen only the response side — they
+# never appear in the exported schema — so a near-miss item can be salvaged
+# instead of failing a whole page.
+
+_CATEGORY_VALUES = {"revenue", "costs", "growth", "operational", "financial", "market"}
+_PRIORITY_VALUES = {"primary", "secondary", "supporting"}
 
 
 # --------------------------------------------------------------------------
@@ -24,6 +33,15 @@ class BusinessContext(BaseModel):
     ] = None
     presentation_priority: Optional[Literal["primary", "secondary", "supporting"]] = None
     calculation_type: str = ""
+
+    @field_validator("business_category", "presentation_priority", mode="before")
+    @classmethod
+    def _tolerate_unknown_labels(cls, v, info):
+        if not isinstance(v, str):
+            return None
+        v = v.strip().lower()
+        allowed = _CATEGORY_VALUES if info.field_name == "business_category" else _PRIORITY_VALUES
+        return v if v in allowed else None
 
 
 class Coordinates(BaseModel):
@@ -40,6 +58,15 @@ class ExtractedValue(BaseModel):
     business_context: BusinessContext
     coordinates: Optional[Coordinates] = None
     confidence: float = 0.0
+
+    # id/value stay required — a value without them is useless (id is the
+    # audit join key) and per-item salvage correctly drops it.
+    @model_validator(mode="before")
+    @classmethod
+    def _default_business_context(cls, data):
+        if isinstance(data, dict) and data.get("business_context") is None:
+            data = {**data, "business_context": {}}
+        return data
 
 
 class PageExtraction(BaseModel):

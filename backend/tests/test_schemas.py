@@ -53,6 +53,42 @@ def test_page_extraction_empty_page():
     assert PageExtraction.model_validate({}).extracted_values == []
 
 
+def test_business_category_unknown_becomes_none():
+    """Salvage tolerance: an invented label must not kill the whole item."""
+    from app.services.ai.schemas import BusinessContext
+
+    assert BusinessContext.model_validate({"business_category": "profitability"}).business_category is None
+    assert BusinessContext.model_validate({"presentation_priority": "critical"}).presentation_priority is None
+    assert BusinessContext.model_validate({"business_category": 42}).business_category is None
+
+
+def test_business_category_normalizes_case_and_whitespace():
+    from app.services.ai.schemas import BusinessContext
+
+    assert BusinessContext.model_validate({"business_category": " Revenue "}).business_category == "revenue"
+    assert BusinessContext.model_validate({"presentation_priority": "PRIMARY"}).presentation_priority == "primary"
+
+
+def test_missing_business_context_fills_empty():
+    from app.services.ai.schemas import PageExtraction
+
+    parsed = PageExtraction.model_validate({
+        "extracted_values": [{"id": "value_1_001", "value": "42"}]
+    })
+    assert parsed.extracted_values[0].business_context.semantic_meaning == ""
+    assert parsed.extracted_values[0].business_context.business_category is None
+
+
+def test_extracted_value_still_requires_id_and_value():
+    """id is the audit join key — items without id/value must keep failing."""
+    from app.services.ai.schemas import ExtractedValue
+
+    with pytest.raises(ValidationError):
+        ExtractedValue.model_validate({"id": "value_1_001"})
+    with pytest.raises(ValidationError):
+        ExtractedValue.model_validate({"value": "42"})
+
+
 def test_audit_batch_roundtrip():
     from app.services.ai.schemas import AuditBatchResponse
 

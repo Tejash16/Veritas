@@ -33,8 +33,24 @@ def test_connection_errors_are_retryable():
     assert not _is_retryable(ValueError("logic bug"))
 
 
-def test_retry_decorator_stops_after_five_attempts(monkeypatch):
-    """Wire the decorator to a failing function with waits zeroed out."""
+def test_generation_uses_minute_spanning_policy():
+    """The Vertex quota is per-minute: waits under ~15s retry inside the same
+    quota window and always lose. Guards against reintroducing short backoff."""
+    from app.services.ai.client import _generate_once
+
+    assert _generate_once.retry.wait.min >= 15
+    assert _generate_once.retry.stop.max_attempt_number >= 7
+
+
+def test_embeddings_use_minute_spanning_policy():
+    from app.services.ai.embeddings import _embed_batch_once
+
+    assert _embed_batch_once.retry.wait.min >= 15
+    assert _embed_batch_once.retry.stop.max_attempt_number >= 7
+
+
+def test_retry_decorator_exhausts_attempts(monkeypatch):
+    """Wire the predicate to a failing function with waits zeroed out."""
     import tenacity
 
     from app.services.ai import client as client_mod
@@ -44,7 +60,7 @@ def test_retry_decorator_stops_after_five_attempts(monkeypatch):
     @tenacity.retry(
         retry=tenacity.retry_if_exception(client_mod._is_retryable),
         wait=tenacity.wait_none(),
-        stop=tenacity.stop_after_attempt(5),
+        stop=tenacity.stop_after_attempt(7),
         reraise=True,
     )
     def always_429():
@@ -60,4 +76,4 @@ def test_retry_decorator_stops_after_five_attempts(monkeypatch):
         raised = True
 
     assert raised
-    assert calls["n"] == 5
+    assert calls["n"] == 7
