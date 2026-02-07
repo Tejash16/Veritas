@@ -36,10 +36,16 @@ const RowHeaderCell = memo(({ index, style }) => (
 // Rendered for every mounted grid cell. All inputs arrive via itemData, so
 // tile arrivals (tileVersion bumps) re-render exactly the mounted cells.
 const CellRenderer = memo(function CellRenderer({ columnIndex, rowIndex, style, data }) {
-  const { getCell, getCellState, getMergeAt, highlightedCellsSet, fontSize, rowHeight } = data;
+  const { getCell, getCellState, getMergeAt, highlightedCellsSet, fontSize, rowHeight, dims } = data;
   const r = rowIndex + 1;
   const c = columnIndex + 1;
   const cellStyle = { ...style, fontSize: `${fontSize}px`, lineHeight: `${rowHeight - 4}px` };
+
+  // Beyond the used range: plain empty cell, no skeleton and no tile behind it
+  // (the padded extent exists so the sheet scrolls like real Excel).
+  if (r > dims.rows || c > dims.cols) {
+    return <div style={cellStyle} className="border-r border-b border-gray-300 bg-white" />;
+  }
 
   if (getCellState(r, c) !== "loaded") {
     return (
@@ -89,8 +95,6 @@ export default function ExcelViewer({
   highlightedCells = [],
   onSheetChange,
   onSheetsLoaded,
-  height = 600,
-  width
 }) {
   const [meta, setMeta] = useState(null); // { tile_rows, tile_cols, sheets: [{name, rows, cols}] }
   const [sheetIndex, setSheetIndex] = useState(0);
@@ -98,14 +102,30 @@ export default function ExcelViewer({
   const [error, setError] = useState(null);
   const [zoom, setZoom] = useState(100);
   const [sheetScrollPos, setSheetScrollPos] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(1000);
+  const [gridAreaSize, setGridAreaSize] = useState({ width: 0, height: 0 });
 
   const gridRef = useRef(null);
   const colHeaderRef = useRef(null);
   const rowHeaderRef = useRef(null);
   const sheetContainerRef = useRef(null);
-  const containerRef = useRef(null);
+  const resizeObserverRef = useRef(null);
   const visibleRangeRef = useRef(null); // buffered 0-based grid range, read by the merge overlay
+
+  // Measure the grid area with a ResizeObserver attached via callback ref, so
+  // it works no matter which render branch mounts first and tracks panel
+  // resizes (including entering/leaving fullscreen) with no extra wiring.
+  const gridAreaRef = useCallback((node) => {
+    resizeObserverRef.current?.disconnect();
+    resizeObserverRef.current = null;
+    if (!node) return;
+    const measure = () => {
+      const { clientWidth: w, clientHeight: h } = node;
+      setGridAreaSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+    measure();
+    resizeObserverRef.current = new ResizeObserver(measure);
+    resizeObserverRef.current.observe(node);
+  }, []);
 
   const ROW_HEIGHT = Math.round(28 * (zoom / 100));
   const COL_WIDTH = Math.round(100 * (zoom / 100));
@@ -127,24 +147,6 @@ export default function ExcelViewer({
       tileCols: meta?.tile_cols,
       sheetDims: dims,
     });
-
-  // Auto-detect container width for responsive behavior
-  useEffect(() => {
-    const updateWidth = () => {
-      if (containerRef.current) {
-        const newWidth = containerRef.current.offsetWidth;
-        if (newWidth > 0) {
-          setContainerWidth(newWidth);
-        }
-      }
-    };
-
-    updateWidth();
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
-  }, []);
-
-  const effectiveWidth = width || containerWidth;
 
   const highlightedCellsSet = useMemo(() => {
     const set = new Set();
@@ -198,9 +200,12 @@ export default function ExcelViewer({
 
   // Jump to the first highlighted cell on this sheet. Public API, no data
   // gate: the scroll fires onItemsRendered, which fetches the target's tiles;
-  // the highlight ring is coordinate-based and shows immediately.
+  // the highlight ring is coordinate-based and shows immediately. hasGridSize
+  // re-runs it once the grid area is measured (the grid doesn't exist before
+  // that, so an early call would be lost); it stays true across resizes.
+  const hasGridSize = gridAreaSize.width > 0 && gridAreaSize.height > 0;
   useEffect(() => {
-    if (!meta || highlightedCells.length === 0) return;
+    if (!meta || !hasGridSize || highlightedCells.length === 0) return;
     const target = highlightedCells.find((c) => c.sheet === sheetName);
     if (!target) return;
     const rc = a1ToRC(target.cell);
@@ -210,7 +215,7 @@ export default function ExcelViewer({
       columnIndex: Math.min(rc.col - 1, dims.cols - 1),
       align: "center",
     });
-  }, [highlightedCells, sheetName, meta, zoom, dims]);
+  }, [highlightedCells, sheetName, meta, zoom, dims, hasGridSize]);
 
   // One-way header sync: no state updates, so scrolling never re-renders the
   // viewer root — each header list repaints only its own ~40 virtual items.
@@ -225,17 +230,16 @@ export default function ExcelViewer({
   }) => {
     const m = meta;
     if (!m) return;
-    const buffered = expandRange(
-      {
-        rowStart: visibleRowStartIndex,
-        rowStop: visibleRowStopIndex,
-        colStart: visibleColumnStartIndex,
-        colStop: visibleColumnStopIndex,
-      },
-      m.tile_rows, m.tile_cols, dims,
-    );
+    const visible = {
+      rowStart: visibleRowStartIndex,
+      rowStop: visibleRowStopIndex,
+      colStart: visibleColumnStartIndex,
+      colStop: visibleColumnStopIndex,
+    };
+    const buffered = expandRange(visible, m.tile_rows, m.tile_cols, dims);
     visibleRangeRef.current = buffered;
-    requestRange(buffered);
+    // Visible range goes along so on-screen tiles are fetched before buffer.
+    requestRange(buffered, visible);
   }, [meta, dims, requestRange]);
 
   const itemData = useMemo(() => ({
@@ -246,7 +250,8 @@ export default function ExcelViewer({
     highlightedCellsSet,
     fontSize: FONT_SIZE,
     rowHeight: ROW_HEIGHT,
-  }), [tileVersion, getCell, getCellState, getMergeAt, highlightedCellsSet, FONT_SIZE, ROW_HEIGHT]);
+    dims, // used range — cells beyond it render empty, no tile fetch
+  }), [tileVersion, getCell, getCellState, getMergeAt, highlightedCellsSet, FONT_SIZE, ROW_HEIGHT, dims]);
 
   // Merge overlays: one absolutely-positioned div per visible merge, deduped
   // by anchor, drawn above the (blanked) covered cells. Stable component
@@ -339,16 +344,21 @@ export default function ExcelViewer({
     );
   }
 
-  const gridHeight = height - HEADER_SIZE - FOOTER_HEIGHT;
-  const gridWidth = effectiveWidth - HEADER_SIZE;
+  const gridHeight = Math.max(0, gridAreaSize.height - HEADER_SIZE);
+  const gridWidth = Math.max(0, gridAreaSize.width - HEADER_SIZE);
+  // Padded extent: always fill the viewport (even for tiny sheets) and let the
+  // user scroll a generous distance past the data, like real Excel. Fetches
+  // stay clamped to the used range (tilesForRange), so the padding is free.
+  const renderRows = Math.max(dims.rows, Math.ceil(gridHeight / Math.max(1, ROW_HEIGHT))) + 50;
+  const renderCols = Math.max(dims.cols, Math.ceil(gridWidth / Math.max(1, COL_WIDTH))) + 15;
   // Remount grid + headers on sheet/zoom change: resets scroll to the origin
   // and flushes react-window's cached item styles.
   const gridKey = `${sheetIndex}-${zoom}`;
 
   return (
-    <div ref={containerRef} className="flex flex-col bg-white overflow-hidden w-full" style={{ height, overflow: 'hidden' }}>
+    <div className="flex flex-col bg-white overflow-hidden w-full h-full">
       {/* Header with zoom controls */}
-      <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
+      <div className="flex-shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
         <div className="flex items-center gap-3 flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <div className="flex-shrink-0 w-8 h-8 bg-success-100 rounded-lg flex items-center justify-center">
@@ -395,64 +405,68 @@ export default function ExcelViewer({
       </div>
 
       {/* Grid */}
-      <div className="relative bg-gray-200 w-full" style={{ height: height - FOOTER_HEIGHT, overflow: 'hidden' }}>
-        <div style={{ position: 'absolute', width: HEADER_SIZE, height: HEADER_SIZE, top: 0, left: 0, zIndex: 30 }} className="bg-gray-100 border-r border-b border-gray-300" />
+      <div ref={gridAreaRef} className="relative bg-white w-full flex-1 min-h-0 overflow-hidden">
+        {gridWidth > 0 && gridHeight > 0 && (
+          <>
+            <div style={{ position: 'absolute', width: HEADER_SIZE, height: HEADER_SIZE, top: 0, left: 0, zIndex: 30 }} className="bg-gray-100 border-r border-b border-gray-300" />
 
-        {/* Column letters — virtualized, scrolled imperatively by the grid */}
-        <div style={{ position: 'absolute', top: 0, left: HEADER_SIZE, width: gridWidth, height: HEADER_SIZE, zIndex: 20, backgroundColor: '#f3f4f6' }}>
-          <List
-            key={`col-${gridKey}`}
-            ref={colHeaderRef}
-            layout="horizontal"
-            height={HEADER_SIZE}
-            width={gridWidth}
-            itemCount={dims.cols}
-            itemSize={COL_WIDTH}
-            style={{ overflow: 'hidden' }}
-          >
-            {ColHeaderCell}
-          </List>
-        </div>
+            {/* Column letters — virtualized, scrolled imperatively by the grid */}
+            <div style={{ position: 'absolute', top: 0, left: HEADER_SIZE, width: gridWidth, height: HEADER_SIZE, zIndex: 20, backgroundColor: '#f3f4f6' }}>
+              <List
+                key={`col-${gridKey}`}
+                ref={colHeaderRef}
+                layout="horizontal"
+                height={HEADER_SIZE}
+                width={gridWidth}
+                itemCount={renderCols}
+                itemSize={COL_WIDTH}
+                style={{ overflow: 'hidden' }}
+              >
+                {ColHeaderCell}
+              </List>
+            </div>
 
-        {/* Row numbers — virtualized, scrolled imperatively by the grid */}
-        <div style={{ position: 'absolute', top: HEADER_SIZE, left: 0, width: HEADER_SIZE, height: gridHeight, zIndex: 20, backgroundColor: '#f3f4f6' }}>
-          <List
-            key={`row-${gridKey}`}
-            ref={rowHeaderRef}
-            height={gridHeight}
-            width={HEADER_SIZE}
-            itemCount={dims.rows}
-            itemSize={ROW_HEIGHT}
-            style={{ overflow: 'hidden' }}
-          >
-            {RowHeaderCell}
-          </List>
-        </div>
+            {/* Row numbers — virtualized, scrolled imperatively by the grid */}
+            <div style={{ position: 'absolute', top: HEADER_SIZE, left: 0, width: HEADER_SIZE, height: gridHeight, zIndex: 20, backgroundColor: '#f3f4f6' }}>
+              <List
+                key={`row-${gridKey}`}
+                ref={rowHeaderRef}
+                height={gridHeight}
+                width={HEADER_SIZE}
+                itemCount={renderRows}
+                itemSize={ROW_HEIGHT}
+                style={{ overflow: 'hidden' }}
+              >
+                {RowHeaderCell}
+              </List>
+            </div>
 
-        <div style={{ position: 'absolute', top: HEADER_SIZE, left: HEADER_SIZE, width: gridWidth, height: gridHeight, zIndex: 10 }}>
-          <Grid
-            key={gridKey}
-            ref={gridRef}
-            columnCount={dims.cols}
-            columnWidth={COL_WIDTH}
-            height={gridHeight}
-            rowCount={dims.rows}
-            rowHeight={ROW_HEIGHT}
-            width={gridWidth}
-            onScroll={handleScroll}
-            onItemsRendered={handleItemsRendered}
-            overscanRowCount={5}
-            overscanColumnCount={3}
-            itemData={itemData}
-            innerElementType={InnerWithMergeOverlays}
-          >
-            {CellRenderer}
-          </Grid>
-        </div>
+            <div style={{ position: 'absolute', top: HEADER_SIZE, left: HEADER_SIZE, width: gridWidth, height: gridHeight, zIndex: 10 }}>
+              <Grid
+                key={gridKey}
+                ref={gridRef}
+                columnCount={renderCols}
+                columnWidth={COL_WIDTH}
+                height={gridHeight}
+                rowCount={renderRows}
+                rowHeight={ROW_HEIGHT}
+                width={gridWidth}
+                onScroll={handleScroll}
+                onItemsRendered={handleItemsRendered}
+                overscanRowCount={5}
+                overscanColumnCount={3}
+                itemData={itemData}
+                innerElementType={InnerWithMergeOverlays}
+              >
+                {CellRenderer}
+              </Grid>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Footer with sheet tabs */}
-      <div className="border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white" style={{ height: FOOTER_HEIGHT }}>
+      <div className="flex-shrink-0 border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white" style={{ height: FOOTER_HEIGHT }}>
         <div className="flex items-center h-full px-4">
           {/* Navigation arrows */}
           <div className="flex items-center gap-1 mr-3">
