@@ -15,6 +15,8 @@ import { collectMerges, mergeCovering, mergesIntersecting } from '../utils/merge
 import { tileKey, tileOf, tilesForRange } from '../utils/tileMath';
 
 const MAX_CACHED_TILES = 60;
+const MAX_TILE_RETRIES = 3;
+const RETRY_BASE_MS = 1000;
 
 /**
  * @param {object} opts
@@ -30,27 +32,38 @@ export function useExcelTiles({ documentId, sheetIndex, tileRows, tileCols, shee
   const lruRef = useRef(null);
   if (!lruRef.current) lruRef.current = createLru(MAX_CACHED_TILES);
   const inflightRef = useRef(new Map()); // tileKey -> AbortController
+  const failCountsRef = useRef(new Map()); // tileKey -> consecutive failures
+  const retryTimersRef = useRef(new Map()); // tileKey -> timeout id
+  const lastRequestRef = useRef(null); // last { range, visibleRange } args
 
   // Callbacks read the latest identifiers here instead of closing over them.
   const ctxRef = useRef({});
   ctxRef.current = { documentId, sheetIndex, tileRows, tileCols, sheetDims };
 
-  // Leaving a sheet/document (or unmounting) aborts everything in flight.
-  // Old tiles stay in the LRU — keys embed document and sheet, so switching
-  // back is instant and stale data can never be served.
+  // Leaving a sheet/document (or unmounting) aborts everything in flight and
+  // cancels pending failure retries. Old tiles stay in the LRU — keys embed
+  // document and sheet, so switching back is instant and stale data can never
+  // be served.
   useEffect(() => {
     const inflight = inflightRef.current;
+    const retryTimers = retryTimersRef.current;
     return () => {
       for (const controller of inflight.values()) controller.abort();
       inflight.clear();
+      for (const timer of retryTimers.values()) clearTimeout(timer);
+      retryTimers.clear();
     };
   }, [documentId, sheetIndex]);
 
   /** Fetch every uncached tile intersecting a buffered 0-based grid range;
-   *  abort in-flight fetches that left it. Called from onItemsRendered. */
-  const requestRange = useCallback((range) => {
+   *  abort in-flight fetches that left it. Called from onItemsRendered.
+   *  visibleRange (the unbuffered viewport, optional) is dispatched first so
+   *  on-screen tiles never queue behind buffer tiles in the browser's
+   *  per-host connection limit. */
+  const requestRange = useCallback((range, visibleRange) => {
     const { documentId: docId, sheetIndex: sheet, tileRows: tRows, tileCols: tCols, sheetDims: dims } = ctxRef.current;
     if (!docId || sheet == null || !tRows || !tCols || !dims) return;
+    lastRequestRef.current = { range, visibleRange };
 
     const wanted = new Map();
     for (const { tr, tc } of tilesForRange(range, dims, tRows, tCols)) {
@@ -64,7 +77,20 @@ export function useExcelTiles({ documentId, sheetIndex, tileRows, tileCols, shee
       }
     }
 
-    for (const [key, { tr, tc }] of wanted) {
+    let entries = [...wanted.entries()];
+    if (visibleRange) {
+      const visibleKeys = new Set(
+        tilesForRange(visibleRange, dims, tRows, tCols)
+          .map(({ tr, tc }) => tileKey(docId, sheet, tr, tc)),
+      );
+      // Stable partition: visible tiles first, buffer tiles after.
+      entries = [
+        ...entries.filter(([key]) => visibleKeys.has(key)),
+        ...entries.filter(([key]) => !visibleKeys.has(key)),
+      ];
+    }
+
+    for (const [key, { tr, tc }] of entries) {
       if (lruRef.current.has(key) || inflightRef.current.has(key)) continue;
       const controller = new AbortController();
       inflightRef.current.set(key, controller);
@@ -72,6 +98,7 @@ export function useExcelTiles({ documentId, sheetIndex, tileRows, tileCols, shee
         .then((tile) => {
           if (inflightRef.current.get(key) !== controller) return; // superseded
           inflightRef.current.delete(key);
+          failCountsRef.current.delete(key);
           lruRef.current.set(key, tile);
           setTileVersion((v) => v + 1);
         })
@@ -79,10 +106,21 @@ export function useExcelTiles({ documentId, sheetIndex, tileRows, tileCols, shee
           if (inflightRef.current.get(key) === controller) {
             inflightRef.current.delete(key);
           }
-          // Aborts are expected; real failures stay uncached so the next
-          // onItemsRendered retries them (the skeleton persists meanwhile).
-          if (!axios.isCancel(err)) {
-            console.error('[useExcelTiles] tile fetch failed:', err);
+          if (axios.isCancel(err)) return; // aborts are expected
+          console.error('[useExcelTiles] tile fetch failed:', err);
+          // Failures stay uncached; re-request the last range after a backoff
+          // so skeletons recover even if the user never scrolls (scrolling
+          // still retries sooner via onItemsRendered). Cached/in-flight tiles
+          // are skipped above, so the retry only refetches what's missing.
+          const fails = (failCountsRef.current.get(key) || 0) + 1;
+          failCountsRef.current.set(key, fails);
+          if (fails <= MAX_TILE_RETRIES && !retryTimersRef.current.has(key)) {
+            const timer = setTimeout(() => {
+              retryTimersRef.current.delete(key);
+              const last = lastRequestRef.current;
+              if (last) requestRange(last.range, last.visibleRange);
+            }, RETRY_BASE_MS * 2 ** (fails - 1));
+            retryTimersRef.current.set(key, timer);
           }
         });
     }
