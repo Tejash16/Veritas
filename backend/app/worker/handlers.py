@@ -7,6 +7,7 @@ transaction is ever held open across a Gemini call.
 
 import asyncio
 import math
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,10 +18,40 @@ from app.db.session import SessionLocal
 from app.services.ai.audit_service import AuditService
 from app.services.ai.embeddings import clear_embeddings
 from app.services.excel_tiler import build_tiles
+from app.services.session_progress import update_session_progress
 from app.services.storage import find_document_path, preview_dir, tiles_dir
-from app.worker.queue import ClaimedJob
+from app.worker.queue import ClaimedJob, JobAborted, JobCancelled, job_alive
 
 logger = structlog.get_logger()
+
+
+class _SiblingAborted(JobAborted):
+    """Internal: the other extraction branch failed — abandon remaining work
+    quietly and let the sibling's real error surface."""
+
+
+def _unwrap_branch_error(eg: BaseExceptionGroup) -> BaseException:
+    """Flatten a TaskGroup failure into the one exception run_job should see.
+
+    Priority: JobCancelled (session deleted — never a failure) beats the first
+    real branch error; _SiblingAborted and CancelledError are echoes of the
+    primary failure, never the cause.
+    """
+    def leaves(group):
+        for exc in group.exceptions:
+            if isinstance(exc, BaseExceptionGroup):
+                yield from leaves(exc)
+            else:
+                yield exc
+
+    flat = list(leaves(eg))
+    for exc in flat:
+        if isinstance(exc, JobCancelled):
+            return exc
+    for exc in flat:
+        if not isinstance(exc, (_SiblingAborted, asyncio.CancelledError)):
+            return exc
+    return RuntimeError("processing branch failed")
 
 
 def render_previews(pdf_path: str, out_dir: Path) -> int:
@@ -81,78 +112,112 @@ async def process_comprehensive(job: ClaimedJob) -> None:
         }})
         db.commit()
 
+        abort = threading.Event()
+
+        def check_cancel() -> None:
+            # Called from both branches, on the loop and in worker threads.
+            # Job row gone => session deleted mid-run => stop quietly; sibling
+            # branch failed => stop burning quota on work that can't complete.
+            if not job_alive(job.id):
+                raise JobCancelled(session_id)
+            if abort.is_set():
+                raise _SiblingAborted(session_id)
+
+        def write_progress(message: str) -> None:
+            if not update_session_progress(session_id, {"message": message}):
+                raise JobCancelled(session_id)
+
         # Render page previews to disk (served by GET /api/sessions/{id}/preview/{page})
         merge_result(session, {"progress": {"message": "Rendering document previews..."}})
         db.commit()
+        check_cancel()
         page_count = await asyncio.to_thread(render_previews, str(pdf_path), preview_dir(session_id))
+        check_cancel()
         merge_result(session, {"preview": {"page_count": page_count}})
-        db.commit()
-
-        # Process PDF with comprehensive extraction
-        logger.info(f"COMPREHENSIVE PDF processing: {pdf_doc.original_filename}")
-        merge_result(session, {"progress": {
-            "message": f"Extracting data from PDF: {pdf_doc.original_filename}"
-        }})
         db.commit()
 
         ai = AuditService(session_id)
 
-        # Pass db session to PDF extraction for status updates
-        pdf_analysis = await ai.extract_pdf(str(pdf_path), db_session=db)
+        # The two extraction branches run concurrently: PDF pages hit the
+        # Gemini generation model, Excel embeddings the embedding model —
+        # separate Vertex quota buckets, so neither throttle starves the
+        # other. Each branch writes progress via update_session_progress
+        # (own session + row lock); the handler's `db` stays out of them.
 
-        merge_result(session, {"progress": {"message": "PDF extraction completed"}})
-        db.commit()
+        async def pdf_branch() -> dict:
+            logger.info(f"COMPREHENSIVE PDF processing: {pdf_doc.original_filename}")
+            write_progress(f"Extracting data from PDF: {pdf_doc.original_filename}")
+            analysis = await ai.extract_pdf(str(pdf_path), cancel_check=check_cancel)
+            write_progress("PDF extraction completed")
+            return analysis
 
-        # Process ALL Excel files with COMPREHENSIVE extraction (NO LIMITS)
-        # Canonical internal shape for excel values: {"count": int, "values": list}
-        excel_summary = {"count": 0, "values": []}
-        excel_analyses = {}
-        comprehensive_statistics = {
-            "total_excel_files": len(excel_docs),
-            "files_processed": 0,
-            "total_excel_values_extracted": 0,
-            "extraction_start_time": start_time.isoformat()
-        }
+        async def excel_branch() -> tuple[dict, dict, dict]:
+            # Delete-before-insert: reprocessing the same session never leaves
+            # stale embedding rows behind (a crash mid-job restarts clean).
+            await asyncio.to_thread(clear_embeddings, session_id)
 
-        # Delete-before-insert: reprocessing the same session never leaves
-        # stale embedding rows behind (a crash mid-job restarts clean).
-        await asyncio.to_thread(clear_embeddings, session_id)
+            # Canonical internal shape for excel values: {"count": int, "values": list}
+            excel_summary = {"count": 0, "values": []}
+            excel_analyses = {}
+            statistics = {
+                "total_excel_files": len(excel_docs),
+                "files_processed": 0,
+                "total_excel_values_extracted": 0,
+                "extraction_start_time": start_time.isoformat()
+            }
 
-        # Any Excel failure (parse, embed, store) propagates and fails the
-        # job — partially-indexed sessions are never marked completed.
-        for excel_doc in excel_docs:
-            logger.info(f"COMPREHENSIVE Excel processing: {excel_doc.original_filename}")
-            merge_result(session, {"progress": {
-                "message": f"Extracting data from Excel: {excel_doc.original_filename}"
-            }})
-            db.commit()
+            # Any Excel failure (parse, embed, store) propagates and fails the
+            # job — partially-indexed sessions are never marked completed.
+            for excel_doc in excel_docs:
+                check_cancel()
+                logger.info(f"COMPREHENSIVE Excel processing: {excel_doc.original_filename}")
+                write_progress(f"Extracting data from Excel: {excel_doc.original_filename}")
 
-            excel_path = find_document_path(excel_doc)
-            if excel_path is None:
-                raise RuntimeError(f"Excel file missing on disk: {excel_doc.stored_path}")
+                excel_path = find_document_path(excel_doc)
+                if excel_path is None:
+                    raise RuntimeError(f"Excel file missing on disk: {excel_doc.stored_path}")
 
-            # Precompute viewer tiles first (fast) so the Excel viewer is usable
-            # while the slow AI step runs. Failure is non-fatal: tiles are a
-            # viewer artifact, and the lazy fallback rebuilds them at view time.
+                # Precompute viewer tiles first (fast) so the Excel viewer is
+                # usable while the slow AI step runs. Failure is non-fatal:
+                # tiles are a viewer artifact; the lazy fallback rebuilds them.
+                try:
+                    await asyncio.to_thread(
+                        build_tiles, Path(excel_path), tiles_dir(session_id, str(excel_doc.id))
+                    )
+                except Exception:
+                    logger.warning(
+                        "Tile precompute failed; viewer will fall back to lazy tiling",
+                        document_id=str(excel_doc.id), exc_info=True,
+                    )
+
+                # Comprehensive Excel extraction → per-session pgvector embeddings
+                excel_analysis = await ai.analyze_excel(str(excel_path), cancel_check=check_cancel)
+
+                excel_analyses[excel_doc.id] = excel_analysis
+                # potential_sources is a count (the extracted values live in the vector DB)
+                extracted_count = int(excel_analysis.get("potential_sources") or 0)
+                excel_summary["count"] += extracted_count
+                statistics["total_excel_values_extracted"] += extracted_count
+                statistics["files_processed"] += 1
+
+            return excel_summary, excel_analyses, statistics
+
+        async def _guarded(branch):
             try:
-                await asyncio.to_thread(
-                    build_tiles, Path(excel_path), tiles_dir(session_id, str(excel_doc.id))
-                )
-            except Exception:
-                logger.warning(
-                    "Tile precompute failed; viewer will fall back to lazy tiling",
-                    document_id=str(excel_doc.id), exc_info=True,
-                )
+                return await branch()
+            except BaseException:
+                abort.set()  # the sibling sees this at its next check_cancel()
+                raise
 
-            # Comprehensive Excel extraction → per-session pgvector embeddings
-            excel_analysis = await ai.analyze_excel(str(excel_path))
+        try:
+            async with asyncio.TaskGroup() as tg:
+                pdf_task = tg.create_task(_guarded(pdf_branch))
+                excel_task = tg.create_task(_guarded(excel_branch))
+        except BaseExceptionGroup as eg:
+            raise _unwrap_branch_error(eg) from eg
 
-            excel_analyses[excel_doc.id] = excel_analysis
-            # potential_sources is a count (the extracted values live in the vector DB)
-            extracted_count = int(excel_analysis.get("potential_sources") or 0)
-            excel_summary["count"] += extracted_count
-            comprehensive_statistics["total_excel_values_extracted"] += extracted_count
-            comprehensive_statistics["files_processed"] += 1
+        pdf_analysis = pdf_task.result()
+        excel_summary, excel_analyses, comprehensive_statistics = excel_task.result()
 
         # Calculate processing performance
         end_time = datetime.now(timezone.utc)
@@ -166,6 +231,11 @@ async def process_comprehensive(job: ClaimedJob) -> None:
         })
 
         all_pdf_values = pdf_analysis.get('all_extracted_values', [])
+
+        # Both branches wrote result.progress through their own sessions —
+        # re-read the row so the final merge builds on their keys instead of
+        # this handler's stale snapshot. No concurrent writers remain here.
+        db.refresh(session)
 
         # Store COMPREHENSIVE extraction results + validated values + final status
         session.status = "completed"
@@ -258,12 +328,18 @@ async def direct_audit(job: ClaimedJob) -> None:
         }})
         db.commit()
 
+        def check_cancel() -> None:
+            # Job rows cascade with the audit session — a missing row means
+            # this audit (or its whole parent) was deleted mid-run.
+            if not job_alive(job.id):
+                raise JobCancelled(audit_session_id)
+
         # Per-job stateless service; retrieval keyed by the parent session
         ai = AuditService(audit_session_id, source_session_id=parent_id)
         audit_results = await ai.run_direct_audit(
             pdf_values,
             batch_size=batch_size,
-            db_session=db,
+            cancel_check=check_cancel,
         )
 
         end_time = datetime.now(timezone.utc)
@@ -286,6 +362,10 @@ async def direct_audit(job: ClaimedJob) -> None:
                 ]
             }
         }
+
+        # Batch progress was written through separate row-locked sessions —
+        # re-read before the final merge so it builds on those keys.
+        db.refresh(audit_session)
 
         # Save results (merge_result reassigns — in-place JSONB mutation never persists)
         audit_session.status = "completed"

@@ -17,6 +17,7 @@ from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, Job, User, uuid_or_none
 from app.db.session import get_db
 from app.schemas.common import normalize_excel_values
+from app.services.retention import active_job_session_ids
 
 logger = structlog.get_logger()
 
@@ -160,6 +161,18 @@ async def start_direct_audit(
 
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    # One audit at a time per process: mirror the processing enqueue guard,
+    # but cover the parent AND its audit children (history shows them as one).
+    child_ids = [
+        row.id for row in
+        db.query(AuditSession.id).filter(AuditSession.parent_id == sid).all()
+    ]
+    if active_job_session_ids(db, [sid, *child_ids]):
+        raise HTTPException(
+            status_code=409,
+            detail="An audit is already running for this session",
+        )
 
     # Get validated values
     validated = (session.result or {}).get("validated", {})

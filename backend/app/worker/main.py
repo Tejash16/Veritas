@@ -7,6 +7,7 @@ asyncio.to_thread so the loop stays responsive while handlers await Gemini.
 import asyncio
 import contextlib
 import os
+import shutil
 import signal
 import socket
 
@@ -16,9 +17,10 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.models import AuditSession, merge_result
 from app.db.session import SessionLocal
+from app.services.storage import session_dir
 from app.worker import queue
 from app.worker.handlers import HANDLERS
-from app.worker.queue import ClaimedJob
+from app.worker.queue import ClaimedJob, JobCancelled
 
 logger = structlog.get_logger()
 
@@ -45,6 +47,22 @@ def _fail_session(session_id: str, error: str) -> None:
         db.close()
 
 
+def _cleanup_cancelled(session_id: str) -> None:
+    """Best-effort file cleanup after a cancelled job.
+
+    A mid-flight handler can recreate UPLOAD_DIR/{sid}/ (previews, tiles)
+    after the delete endpoint's rmtree — remove it again, but only when the
+    session row is truly gone so a live session never loses its files.
+    """
+    db = SessionLocal()
+    try:
+        exists = db.query(AuditSession.id).filter(AuditSession.id == session_id).first()
+    finally:
+        db.close()
+    if exists is None:
+        shutil.rmtree(session_dir(session_id), ignore_errors=True)
+
+
 async def run_job(job: ClaimedJob) -> None:
     """Execute one claimed job with uniform success/failure bookkeeping."""
     handler = HANDLERS.get(job.type)
@@ -56,7 +74,23 @@ async def run_job(job: ClaimedJob) -> None:
         await handler(job)
         await asyncio.to_thread(queue.mark_succeeded, job.id)
         logger.info("job succeeded", job_id=job.id, type=job.type)
+    except JobCancelled:
+        logger.info("job cancelled — session deleted", job_id=job.id,
+                    type=job.type, session_id=job.session_id)
+        await asyncio.to_thread(_cleanup_cancelled, job.session_id)
     except Exception as e:
+        # A delete can land between cancellation checks and surface as a
+        # StaleDataError, FK violation, or "session not found" — job row
+        # gone means this was a cancellation, not a failure.
+        try:
+            alive = await asyncio.to_thread(queue.job_alive, job.id)
+        except Exception:
+            alive = True
+        if not alive:
+            logger.info("job cancelled (row gone after error)", job_id=job.id,
+                        type=job.type, session_id=job.session_id, error=str(e))
+            await asyncio.to_thread(_cleanup_cancelled, job.session_id)
+            return
         logger.exception("job failed", job_id=job.id, type=job.type)
         await asyncio.to_thread(queue.mark_failed, job.id, str(e))
         await asyncio.to_thread(_fail_session, job.session_id, str(e))

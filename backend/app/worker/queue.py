@@ -25,6 +25,15 @@ class ClaimedJob:
     max_attempts: int
 
 
+class JobAborted(Exception):
+    """Base for cooperative aborts raised between units of work — never a real
+    failure. Extraction code re-raises these instead of retrying them."""
+
+
+class JobCancelled(JobAborted):
+    """The job's row vanished mid-run — its session was deleted. Stop quietly."""
+
+
 _CLAIM_SQL = text(
     """
     UPDATE jobs
@@ -111,6 +120,17 @@ def beat(locked_by: str) -> None:
 def mark_succeeded(job_id: str) -> None:
     with engine.begin() as conn:
         conn.execute(_SUCCEED_SQL, {"id": job_id})
+
+
+_ALIVE_SQL = text("SELECT 1 FROM jobs WHERE id = :id")
+
+
+def job_alive(job_id: str) -> bool:
+    """Whether the job row still exists. Job rows cascade with their session,
+    so a missing row means the session was deleted — the cancellation signal
+    handlers poll between units of work."""
+    with engine.begin() as conn:
+        return conn.execute(_ALIVE_SQL, {"id": job_id}).first() is not None
 
 
 def mark_failed(job_id: str, error: str) -> None:

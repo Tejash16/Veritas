@@ -16,22 +16,18 @@ from app.core.security import get_current_active_user
 from app.db.models import AuditSession, Document, User, uuid_or_none
 from app.db.session import get_db
 from app.schemas.sessions import SessionDetail, SessionSummary
-from app.services.retention import (
-    RETAIN_SESSIONS_PER_USER,
-    active_job_session_ids,
-    child_session_ids,
-    delete_session_data,
-)
+from app.services.retention import RETAIN_SESSIONS_PER_USER, delete_session_data
 from app.services.storage import preview_page_path
 
 logger = structlog.get_logger()
 
 router = APIRouter()
 
-# Slim projection shared by the list and detail endpoints. The JSONB path pulls
-# only audit_results.summary ({total, matched, mismatched, unverifiable});
-# it is NULL for validation rows.
-_SUMMARY_COLUMNS = (
+# Slim projections shared by the list and detail endpoints. The JSONB paths
+# pull only result.progress (small scalars for the live bars) and
+# audit_results.summary ({total, matched, mismatched, unverifiable}) —
+# never the multi-MB extraction/detailed_results blobs.
+_PARENT_COLUMNS = (
     AuditSession.id,
     AuditSession.kind,
     AuditSession.status,
@@ -39,7 +35,23 @@ _SUMMARY_COLUMNS = (
     AuditSession.parent_id,
     AuditSession.created_at,
     AuditSession.error,
+    AuditSession.result["progress"].label("progress_detail"),
+)
+
+_CHILD_COLUMNS = (
+    AuditSession.id,
+    AuditSession.parent_id,
+    AuditSession.status,
+    AuditSession.error,
+    AuditSession.created_at,
+    AuditSession.result["progress"].label("progress_detail"),
     AuditSession.result["audit_results"]["summary"].label("summary"),
+)
+
+# progress keys allowed onto the list payload (started_at etc. stay behind)
+_PARENT_PROGRESS_KEYS = (
+    "message", "total_pages", "pages_completed", "pdf_values_extracted",
+    "excel_embeddings_created", "total_excel_cells",
 )
 
 
@@ -69,9 +81,73 @@ def _findings_count(summary) -> int | None:
     return max(0, total - matched)
 
 
-def _summary_out(row, filenames: dict[str, list[str]]) -> dict:
-    # direct_audit sessions have no documents of their own — show the parent's
-    docs_key = row.id if row.kind == "validation" else row.parent_id
+def _derive_phase(parent_status: str, child_status: str | None) -> tuple[str, str | None]:
+    """Whole-pipeline (phase, failed_phase) from the validation session's
+    status and its latest audit child's status (None = no audit run yet).
+
+    extracting → extraction_complete → matching → completed; failed at either
+    end carries which half broke so the UI can route accordingly.
+    """
+    if parent_status in ("queued", "processing"):
+        return "extracting", None
+    if parent_status == "failed":
+        return "failed", "extraction"
+    if parent_status != "completed":  # 'uploaded' (or anything unexpected)
+        return "uploaded", None
+    if child_status is None:
+        return "extraction_complete", None
+    if child_status == "completed":
+        return "completed", None
+    if child_status == "failed":
+        return "failed", "matching"
+    return "matching", None  # child queued | processing | uploaded
+
+
+def _children_by_parent(db: Session, parent_ids: list[str]) -> dict[str, tuple]:
+    """Per parent id: (latest audit child, latest completed audit child)."""
+    if not parent_ids:
+        return {}
+    rows = (
+        db.query(*_CHILD_COLUMNS)
+        .filter(AuditSession.parent_id.in_(parent_ids))
+        .order_by(AuditSession.created_at, AuditSession.id)
+        .all()
+    )
+    grouped: dict[str, list] = {}
+    for row in rows:
+        grouped.setdefault(row.parent_id, []).append(row)
+    out: dict[str, tuple] = {}
+    for parent_id, children in grouped.items():
+        completed = [c for c in children if c.status == "completed"]
+        out[parent_id] = (children[-1], completed[-1] if completed else None)
+    return out
+
+
+def _progress_detail(parent_progress, child, phase: str, failed_phase: str | None) -> dict:
+    """Flat merged progress dict: parent extraction keys + the latest audit
+    run's batch counters; the message follows whichever half is live."""
+    parent_progress = parent_progress if isinstance(parent_progress, dict) else {}
+    detail = {k: parent_progress[k] for k in _PARENT_PROGRESS_KEYS if k in parent_progress}
+    if child is not None:
+        child_progress = child.progress_detail if isinstance(child.progress_detail, dict) else {}
+        for key in ("current_batch", "total_batches"):
+            if key in child_progress:
+                detail[key] = child_progress[key]
+        if (phase == "matching" or failed_phase == "matching") and child_progress.get("message"):
+            detail["message"] = child_progress["message"]
+    return detail
+
+
+def _summary_out(row, filenames: dict[str, list[str]], children: tuple | None) -> dict:
+    latest_child, latest_completed = children or (None, None)
+    child_status = latest_child.status if latest_child is not None else None
+    phase, failed_phase = _derive_phase(row.status, child_status)
+    if failed_phase == "extraction":
+        error = row.error
+    elif failed_phase == "matching":
+        error = latest_child.error
+    else:
+        error = None
     return {
         "session_id": row.id,
         "kind": row.kind,
@@ -79,8 +155,13 @@ def _summary_out(row, filenames: dict[str, list[str]]) -> dict:
         "progress": row.progress,
         "parent_id": row.parent_id,
         "created_at": row.created_at.isoformat(),
-        "filenames": filenames.get(docs_key, []),
-        "findings_count": _findings_count(row.summary),
+        "filenames": filenames.get(row.id, []),
+        "findings_count": _findings_count(latest_completed.summary) if latest_completed is not None else None,
+        "phase": phase,
+        "failed_phase": failed_phase,
+        "latest_audit_id": latest_child.id if latest_child is not None else None,
+        "error": error,
+        "progress_detail": _progress_detail(row.progress_detail, latest_child, phase, failed_phase),
     }
 
 
@@ -105,19 +186,21 @@ def list_sessions(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    """The current user's newest sessions (both kinds), for the history page."""
+    """The current user's newest processes for the history page: one row per
+    validation session, enriched with the phase of its latest audit run."""
     rows = (
-        db.query(*_SUMMARY_COLUMNS)
-        .filter(AuditSession.user_id == current_user.id)
+        db.query(*_PARENT_COLUMNS)
+        .filter(
+            AuditSession.user_id == current_user.id,
+            AuditSession.kind == "validation",
+        )
         .order_by(AuditSession.created_at.desc(), AuditSession.id.desc())
         .limit(RETAIN_SESSIONS_PER_USER)
         .all()
     )
-    doc_session_ids = {
-        row.id if row.kind == "validation" else row.parent_id for row in rows
-    } - {None}
-    filenames = _filenames_by_session(db, doc_session_ids)
-    return [_summary_out(row, filenames) for row in rows]
+    filenames = _filenames_by_session(db, {row.id for row in rows})
+    children = _children_by_parent(db, [row.id for row in rows])
+    return [_summary_out(row, filenames, children.get(row.id)) for row in rows]
 
 
 @router.get("/api/sessions/{session_id}", response_model=SessionDetail)
@@ -126,22 +209,29 @@ def get_session(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    """Slim session detail — full results stay on validation/data and audit/results."""
+    """Slim unified process detail — full results stay on validation/data and
+    audit/results. An audit child's id resolves to its parent's process row."""
     sid = uuid_or_none(session_id)
     if sid is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
     row = (
-        db.query(*_SUMMARY_COLUMNS)
+        db.query(*_PARENT_COLUMNS)
         .filter(AuditSession.id == sid, AuditSession.user_id == current_user.id)
         .first()
     )
+    if row is not None and row.kind == "direct_audit" and row.parent_id:
+        row = (
+            db.query(*_PARENT_COLUMNS)
+            .filter(AuditSession.id == row.parent_id, AuditSession.user_id == current_user.id)
+            .first()
+        )
     if not row:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    docs_key = row.id if row.kind == "validation" else row.parent_id
-    filenames = _filenames_by_session(db, {docs_key} - {None})
-    return {**_summary_out(row, filenames), "error": row.error}
+    filenames = _filenames_by_session(db, {row.id})
+    children = _children_by_parent(db, [row.id])
+    return _summary_out(row, filenames, children.get(row.id))
 
 
 @router.delete("/api/sessions/{session_id}")
@@ -150,18 +240,15 @@ def delete_session(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
-    """Delete a session (files + rows; child audit runs cascade with a validation session)."""
+    """Delete a session (files + rows; child audit runs cascade with a validation session).
+
+    Works mid-process too: job rows cascade away with the session, and the
+    worker treats a vanished job row as a cancellation signal (it stops at the
+    next unit of work and re-removes any files it wrote after our rmtree).
+    """
     # Capture the id: the commit inside delete_session_data expires the ORM
     # object, and refreshing a deleted row raises.
     sid = _get_owned_session(session_id, current_user, db).id
-
-    children = child_session_ids(db, [sid])
-    all_ids = [sid] + children.get(sid, [])
-    if active_job_session_ids(db, all_ids):
-        raise HTTPException(
-            status_code=409,
-            detail="Session has a job in progress — try again once it finishes",
-        )
 
     delete_session_data(db, [sid])
     logger.info("session_deleted", session_id=sid, username=current_user.username)
