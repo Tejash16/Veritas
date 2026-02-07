@@ -140,13 +140,13 @@ const ChangePasswordPage = ({ onSuccess, forced = false }) => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8">
+    <div className="max-w-md mx-auto px-4 py-8">
       <PageHeader
         icon={KeyRound}
         title="Change Password"
         subtitle="Choose a new password for your account."
       />
-      <Card className="max-w-md">
+      <Card>
         {form}
       </Card>
     </div>

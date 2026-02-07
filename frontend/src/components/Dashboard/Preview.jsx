@@ -1,6 +1,6 @@
 // src/components/Dashboard/Preview.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, XCircle, FileText, Table2, TrendingUp, Search } from 'lucide-react';
+import { CheckCircle2, XCircle, FileText, Table2, TrendingUp, Search, Maximize2, Minimize2 } from 'lucide-react';
 import ExcelViewer from '../Viewer/ExcelViewer';
 import apiService from '../../services/api';
 import { parseMultipleCells, parseMultipleSheets } from '../../utils/cellRefs';
@@ -15,7 +15,22 @@ const Preview = ({ preview, sessionId }) => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [pageFilter, setPageFilter] = useState('all');
   const [pageDropdownOpen, setPageDropdownOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const pageDropdownRef = useRef(null);
+
+  // Fullscreen mode: Escape closes, page behind doesn't scroll.
+  useEffect(() => {
+    if (!isExpanded) return;
+    const handleKey = (event) => {
+      if (event.key === 'Escape') setIsExpanded(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    document.body.classList.add('overflow-hidden');
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.body.classList.remove('overflow-hidden');
+    };
+  }, [isExpanded]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -247,9 +262,37 @@ const Preview = ({ preview, sessionId }) => {
   const activeSheetToShow = active?.sheet || defaultSheet;
 
   return (
-    <div className="space-y-6">
+    <div className={isExpanded
+      ? 'fixed inset-0 z-50 bg-white p-4 flex flex-col gap-3'
+      : 'space-y-3'
+    }>
+      {/* Expand / exit-fullscreen toggle */}
+      <div className="flex justify-end flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((v) => !v)}
+          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 hover:border-gray-300 shadow-sm transition-all duration-150"
+          title={isExpanded ? 'Exit full screen (Esc)' : 'Full screen'}
+        >
+          {isExpanded ? (
+            <>
+              <Minimize2 className="h-3.5 w-3.5" />
+              Exit full screen
+            </>
+          ) : (
+            <>
+              <Maximize2 className="h-3.5 w-3.5" />
+              Full screen
+            </>
+          )}
+        </button>
+      </div>
+
       {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[420px,1fr] gap-6 h-auto lg:h-[calc(100vh-350px)] lg:min-h-[600px]">
+      <div className={`grid grid-cols-1 lg:grid-cols-[420px,1fr] gap-6 ${isExpanded
+        ? 'flex-1 min-h-0'
+        : 'h-auto lg:h-[calc(100vh-350px)] lg:min-h-[600px]'
+      }`}>
         {/* LEFT PANEL: PDF Values */}
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col shadow-sm">
           <div className="px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-white">
@@ -487,12 +530,13 @@ const Preview = ({ preview, sessionId }) => {
         {/* RIGHT PANEL: Excel Viewer */}
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
           {excelFileId ? (
-            <div className="flex-1 w-full">
+            // Mobile (stacked) needs an explicit height; on lg the panel's
+            // grid-row height drives the viewer via flex-fill + ResizeObserver.
+            <div className="w-full h-[600px] lg:h-auto lg:flex-1 lg:min-h-0">
               <ExcelViewer
                 fileId={excelFileId}
                 activeSheet={activeSheetToShow}
                 highlightedCells={highlightedCellsToShow}
-                height={600}
                 onSheetsLoaded={handleSheetsLoaded}
               />
             </div>
