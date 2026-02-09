@@ -1,24 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
-  History, FileText, ClipboardCheck, Trash2, ExternalLink, AlertTriangle, Upload,
+  History, Trash2, ExternalLink, AlertTriangle, Upload,
 } from 'lucide-react';
 import apiService from '../../services/api';
-import Badge, { sessionStatusVariant } from '../ui/Badge';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import Spinner from '../ui/Spinner';
 import EmptyState from '../ui/EmptyState';
 import PageHeader from '../ui/PageHeader';
 import Table, { THead, TH, TBody, TR, TD } from '../ui/Table';
+import { ACTIVE_PHASES, PHASE_BADGES, phaseRoute, progressHint } from '../../utils/sessionPhase';
 
-const KindBadge = ({ kind }) =>
-  kind === 'direct_audit' ? (
-    <Badge variant="accent" icon={ClipboardCheck}>Audit</Badge>
-  ) : (
-    <Badge variant="info" icon={FileText}>Validation</Badge>
-  );
+// Refresh cadence while any process is still extracting or matching
+const REFRESH_INTERVAL_MS = 7000;
 
 const DeleteConfirmModal = ({ session, busy, onConfirm, onCancel }) => (
   <Modal
@@ -40,9 +37,14 @@ const DeleteConfirmModal = ({ session, busy, onConfirm, onCancel }) => (
     }
   >
     <p className="mb-2">
-      This permanently removes the session, its uploaded files
-      {session.kind === 'validation' ? ', and any audit runs based on it' : ''}.
+      This permanently removes the process, its uploaded files, and any audit
+      runs based on it.
     </p>
+    {ACTIVE_PHASES.includes(session.phase) && (
+      <p className="mb-2 text-sm font-medium text-warning-700">
+        Processing is still running — deleting will cancel it.
+      </p>
+    )}
     {session.filenames?.length > 0 && (
       <p className="text-xs text-gray-500 truncate" title={session.filenames.join(', ')}>
         {session.filenames.join(', ')}
@@ -58,26 +60,32 @@ const HistoryPage = () => {
   const [confirming, setConfirming] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
-    const fetchSessions = async () => {
-      try {
-        const data = await apiService.getSessions();
-        setSessions(data);
-      } catch (error) {
-        toast.error(error.message || 'Loading sessions failed');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchSessions();
+  const fetchSessions = useCallback(async (initial = false) => {
+    try {
+      const data = await apiService.getSessions();
+      setSessions(data);
+    } catch (error) {
+      // Background refreshes fail silently; only the first load toasts
+      if (initial) toast.error(error.message || 'Loading sessions failed');
+    } finally {
+      if (initial) setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    fetchSessions(true);
+  }, [fetchSessions]);
+
+  // Live-update rows while anything is extracting or matching
+  const hasActive = sessions.some((s) => ACTIVE_PHASES.includes(s.phase));
+  useEffect(() => {
+    if (!hasActive) return undefined;
+    const interval = setInterval(() => fetchSessions(false), REFRESH_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [hasActive, fetchSessions]);
+
   const openSession = (session) => {
-    navigate(
-      session.kind === 'direct_audit'
-        ? `/audit/${session.session_id}`
-        : `/validation/${session.session_id}`
-    );
+    navigate(phaseRoute(session));
   };
 
   const confirmDelete = async () => {
@@ -85,11 +93,9 @@ const HistoryPage = () => {
     try {
       setDeleting(true);
       await apiService.deleteSession(session.session_id);
-      // Deleting a validation session cascades to its audit runs server-side
+      // Audit runs and any in-flight job cascade server-side
       setSessions((current) =>
-        current.filter(
-          (s) => s.session_id !== session.session_id && s.parent_id !== session.session_id
-        )
+        current.filter((s) => s.session_id !== session.session_id)
       );
       toast.success('Session deleted');
     } catch (error) {
@@ -133,7 +139,6 @@ const HistoryPage = () => {
       ) : (
         <Table>
           <THead>
-            <TH>Type</TH>
             <TH>Files</TH>
             <TH>Status</TH>
             <TH>Findings</TH>
@@ -141,46 +146,50 @@ const HistoryPage = () => {
             <TH align="right">Actions</TH>
           </THead>
           <TBody>
-            {sessions.map((session) => (
-              <TR key={session.session_id}>
-                <TD>
-                  <KindBadge kind={session.kind} />
-                </TD>
-                <TD className="max-w-[16rem]">
-                  <div
-                    className="text-gray-900 font-medium truncate"
-                    title={session.filenames.join(', ')}
-                  >
-                    {session.filenames.length > 0 ? session.filenames.join(', ') : '—'}
-                  </div>
-                </TD>
-                <TD>
-                  <Badge variant={sessionStatusVariant[session.status] || 'neutral'}>
-                    {session.status}
-                  </Badge>
-                </TD>
-                <TD>{session.findings_count ?? '—'}</TD>
-                <TD className="whitespace-nowrap">{formatDate(session.created_at)}</TD>
-                <TD>
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      onClick={() => openSession(session)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border-[1.5px] border-gray-300 text-gray-600 hover:border-brand-500 hover:text-brand-600 hover:bg-brand-50 transition-all duration-200 active:scale-95"
+            {sessions.map((session) => {
+              const badge = PHASE_BADGES[session.phase] || { label: session.phase, variant: 'neutral' };
+              const hint = progressHint(session);
+              return (
+                <TR key={session.session_id}>
+                  <TD className="max-w-[16rem]">
+                    <div
+                      className="text-gray-900 font-medium truncate"
+                      title={session.filenames.join(', ')}
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Open
-                    </button>
-                    <button
-                      onClick={() => setConfirming(session)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border-[1.5px] border-gray-300 text-gray-600 hover:border-error-500 hover:text-error-600 hover:bg-error-50 transition-all duration-200 active:scale-95"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
-                  </div>
-                </TD>
-              </TR>
-            ))}
+                      {session.filenames.length > 0 ? session.filenames.join(', ') : '—'}
+                    </div>
+                  </TD>
+                  <TD>
+                    <div className="space-y-1">
+                      <span title={session.phase === 'failed' ? session.error || undefined : undefined}>
+                        <Badge variant={badge.variant}>{badge.label}</Badge>
+                      </span>
+                      {hint && <p className="text-xs text-gray-500">{hint}</p>}
+                    </div>
+                  </TD>
+                  <TD>{session.findings_count ?? '—'}</TD>
+                  <TD className="whitespace-nowrap">{formatDate(session.created_at)}</TD>
+                  <TD>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => openSession(session)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border-[1.5px] border-gray-300 text-gray-600 hover:border-brand-500 hover:text-brand-600 hover:bg-brand-50 transition-all duration-200 active:scale-95"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open
+                      </button>
+                      <button
+                        onClick={() => setConfirming(session)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border-[1.5px] border-gray-300 text-gray-600 hover:border-error-500 hover:text-error-600 hover:bg-error-50 transition-all duration-200 active:scale-95"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </TD>
+                </TR>
+              );
+            })}
           </TBody>
         </Table>
       )}

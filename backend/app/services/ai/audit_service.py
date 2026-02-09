@@ -26,6 +26,8 @@ from app.services.ai.schemas import AuditBatchResponse
 from app.services.audit.excel_analysis import ExcelAuditSystem
 from app.services.audit.fuzzy_matching import FuzzyMatchService
 from app.services.audit.pdf_analysis import PdfAnalysisService
+from app.services.session_progress import update_session_progress
+from app.worker.queue import JobCancelled
 
 logger = structlog.get_logger()
 
@@ -39,7 +41,7 @@ class AuditService:
     # PDF extraction
     # ------------------------------------------------------------------
 
-    async def extract_pdf(self, pdf_path: str, db_session=None) -> Dict[str, Any]:
+    async def extract_pdf(self, pdf_path: str, cancel_check=None) -> Dict[str, Any]:
         """Comprehensive PDF extraction with per-page progress updates."""
         logger.info(f"Starting PDF extraction: {pdf_path}")
 
@@ -47,8 +49,8 @@ class AuditService:
         try:
             return await pdf_service.extract_comprehensive_pdf_data(
                 pdf_path,
-                db_session=db_session,
                 session_id=self.session_id,
+                cancel_check=cancel_check,
             )
         finally:
             # PdfAnalysisService creates a ThreadPoolExecutor per instance —
@@ -59,7 +61,7 @@ class AuditService:
     # Excel analysis → per-session pgvector embeddings
     # ------------------------------------------------------------------
 
-    async def analyze_excel(self, excel_path: str) -> Dict[str, Any]:
+    async def analyze_excel(self, excel_path: str, cancel_check=None) -> Dict[str, Any]:
         """Parse an Excel workbook, embed every cell context, store in pgvector.
 
         Any parse or embedding failure propagates — the worker fails the job
@@ -68,6 +70,9 @@ class AuditService:
         logger.info(f"Starting Excel analysis: {excel_path}")
 
         progress = self._excel_progress_writer()
+
+        if cancel_check:
+            cancel_check()
 
         # CPU-bound workbook parse + table detection — off the event loop
         analysis = await asyncio.to_thread(
@@ -87,8 +92,11 @@ class AuditService:
                 )
 
             vectors = await asyncio.to_thread(
-                emb.embed_texts, texts, "RETRIEVAL_DOCUMENT", embed_progress
+                emb.embed_texts, texts, "RETRIEVAL_DOCUMENT", embed_progress,
+                cancel_check,
             )
+            if cancel_check:
+                cancel_check()
             stored = await asyncio.to_thread(
                 emb.store_embeddings, self.session_id, contexts, vectors
             )
@@ -107,27 +115,22 @@ class AuditService:
 
     def _excel_progress_writer(self):
         """Progress callback(phase, current, total, message) — runs in worker
-        threads, so it opens its own short-lived DB session per write."""
+        threads; update_session_progress opens its own row-locked session per
+        write, so it is safe alongside the concurrent PDF branch."""
         session_id = self.session_id
 
         def progress_callback(phase: str, current: int, total: int, message: str) -> None:
             try:
-                from app.db.models import AuditSession, merge_result
-                from app.db.session import SessionLocal
-                db = SessionLocal()
-                try:
-                    session = db.query(AuditSession).filter(AuditSession.id == session_id).first()
-                    if session:
-                        merge_result(session, {"progress": {
-                            "excel_embeddings_created": current,
-                            "total_excel_cells": total,
-                            "message": message,
-                        }})
-                        db.commit()
-                finally:
-                    db.close()
+                ok = update_session_progress(session_id, {
+                    "excel_embeddings_created": current,
+                    "total_excel_cells": total,
+                    "message": message,
+                })
             except Exception as e:
                 logger.error(f"Failed to update Excel progress: {e}")
+                return
+            if not ok:
+                raise JobCancelled(session_id)
 
         return progress_callback
 
@@ -139,7 +142,7 @@ class AuditService:
         self,
         pdf_values: List[Dict],
         batch_size: int = 10,
-        db_session=None,
+        cancel_check=None,
     ) -> Dict[str, Any]:
         """Validate PDF values against the source session's pgvector store."""
         logger.info(f"Processing {len(pdf_values)} PDF values against session {self.source_session_id}")
@@ -163,8 +166,9 @@ class AuditService:
 
             logger.info(f"Processing batch {batch_num + 1}/{total_batches} ({len(batch)} values)")
 
-            if db_session is not None:
-                await self._write_audit_progress(db_session, batch_num + 1, total_batches)
+            if cancel_check:
+                cancel_check()
+            await self._write_audit_progress(batch_num + 1, total_batches)
 
             batch_results = await self._process_audit_batch(
                 fuzzy_service, batch, batch_num + 1, total_batches
@@ -179,26 +183,22 @@ class AuditService:
             "total_processed": len(pdf_values),
         }
 
-    async def _write_audit_progress(self, db_session, current_batch: int, total_batches: int) -> None:
+    async def _write_audit_progress(self, current_batch: int, total_batches: int) -> None:
         try:
-            from app.db.models import AuditSession, merge_result
-            session_id = self.session_id
-
-            def update_progress():
-                audit_session = db_session.query(AuditSession).filter(
-                    AuditSession.id == session_id
-                ).first()
-                if audit_session:
-                    audit_session.progress = current_batch
-                    merge_result(audit_session, {"progress": {
-                        "current_batch": current_batch,
-                        "message": f"Processing batch {current_batch} of {total_batches}",
-                    }})
-                    db_session.commit()
-
-            await asyncio.to_thread(update_progress)
+            ok = await asyncio.to_thread(
+                update_session_progress,
+                self.session_id,
+                {
+                    "current_batch": current_batch,
+                    "message": f"Processing batch {current_batch} of {total_batches}",
+                },
+                progress_value=current_batch,
+            )
         except Exception as e:
             logger.error(f"Failed to update progress in database: {e}")
+            return
+        if not ok:
+            raise JobCancelled(self.session_id)
 
     async def _process_audit_batch(
         self,

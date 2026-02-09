@@ -1,9 +1,9 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload, CheckCircle, X, FileText, Table, Brain,
-  ArrowRight, AlertTriangle, ArrowLeftRight
+  ArrowRight, ArrowLeftRight
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -13,15 +13,7 @@ import { RECONCILIATION_TYPES } from '../../config/reconciliationTypes.js';
 import Card, { CardHeader } from '../ui/Card';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
-import Spinner from '../ui/Spinner';
 import SelectableCard from '../ui/SelectableCard';
-
-// Polling bounds: give up after 5 consecutive failed polls, or when the
-// worker reports no progress change for 10 minutes (embedding is quota-paced
-// server-side, so total time is unbounded — only a stall means failure).
-const POLL_INTERVAL_MS = 7000;
-const POLL_STALL_MS = 10 * 60 * 1000;
-const MAX_CONSECUTIVE_ERRORS = 5;
 
 const PROCESS_STEPS = [
   { icon: Upload, title: 'Upload', description: 'Add your PDF and Excel source' },
@@ -89,7 +81,6 @@ const EnhancedFileUpload = () => {
   const navigate = useNavigate();
 
   // Core state (server side)
-  const [uploadedFiles, setUploadedFiles] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -101,14 +92,6 @@ const EnhancedFileUpload = () => {
   const [selectedType, setSelectedType] = useState('reporting-source');
   const activeType = RECONCILIATION_TYPES.find((t) => t.id === selectedType);
   const isFunctional = activeType.enabled;
-
-  // Processing status state
-  const [processingStatus, setProcessingStatus] = useState(null);
-  const [processingError, setProcessingError] = useState(null);
-  const pollingIntervalRef = useRef(null);
-  const pollStartRef = useRef(null);
-  const lastProgressRef = useRef(null);
-  const consecutiveErrorsRef = useRef(0);
 
   // Compute presence from staged files
   const hasPDF = !!staged.pdf;
@@ -124,11 +107,6 @@ const EnhancedFileUpload = () => {
 
       const response = await apiService.uploadDocuments(formData);
 
-      setUploadedFiles(prev => {
-        const existingIds = new Set(prev.map(d => d.id));
-        const incoming = (response.documents || []).filter(d => !existingIds.has(d.id));
-        return [...prev, ...incoming];
-      });
       setSessionId(response.session_id || sessionId);
       return response.session_id || sessionId;
     } catch (error) {
@@ -140,66 +118,6 @@ const EnhancedFileUpload = () => {
     }
   };
 
-  const stopPolling = useCallback(() => {
-    if (pollingIntervalRef.current) {
-      clearInterval(pollingIntervalRef.current);
-      pollingIntervalRef.current = null;
-    }
-  }, []);
-
-  // Terminal failure: stop polling, keep the overlay up in its error state
-  const failProcessing = useCallback((message) => {
-    stopPolling();
-    setProcessingError(message);
-  }, [stopPolling]);
-
-  // Polling function to check processing status ({status, progress, error})
-  const pollProcessingStatus = useCallback(async (sid) => {
-    try {
-      const status = await apiService.getProcessingStatus(sid);
-      consecutiveErrorsRef.current = 0;
-      setProcessingStatus(status);
-
-      // Any change in reported progress resets the stall clock
-      const progressKey = JSON.stringify(status.progress ?? null);
-      if (progressKey !== lastProgressRef.current) {
-        lastProgressRef.current = progressKey;
-        pollStartRef.current = Date.now();
-      }
-
-      // If processing is complete, stop polling and navigate
-      if (status.status === 'completed') {
-        stopPolling();
-        setProcessing(false);
-        toast.success('Processing completed successfully');
-        navigate(`/validation/${sid}`);
-      } else if (status.status === 'failed') {
-        failProcessing(status.error || status.progress?.message || 'Processing failed');
-        toast.error(status.error || 'Processing failed');
-      } else if (Date.now() - pollStartRef.current > POLL_STALL_MS) {
-        failProcessing('Processing stalled — no progress from the server for 10 minutes. Please try again later.');
-      }
-    } catch (error) {
-      console.error('Error polling status:', error);
-      consecutiveErrorsRef.current += 1;
-      if (
-        consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
-        Date.now() - pollStartRef.current > POLL_STALL_MS
-      ) {
-        failProcessing('Lost connection to the server while processing. Please try again.');
-      }
-    }
-  }, [navigate, stopPolling, failProcessing]);
-
-  // Cleanup polling on unmount
-  useEffect(() => {
-    return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-      }
-    };
-  }, []);
-
   const startComprehensiveProcessing = async () => {
     if (!hasPDF || !hasExcel) {
       toast.error('Please upload both a PDF and an Excel file');
@@ -207,26 +125,15 @@ const EnhancedFileUpload = () => {
     }
 
     setProcessing(true);
-    setProcessingStatus(null);
-    setProcessingError(null);
 
     try {
       // Send BOTH staged files together in one request (single session)
       const sid = await uploadFiles([staged.pdf, staged.excel]);
 
-      // Queue processing for that session (202 — the worker picks up the job)
+      // Queue processing for that session (202 — the worker picks up the job),
+      // then hand off to the resumable progress page.
       await apiService.processDocuments(sid);
-
-      // Start polling for status, bounded by stall detection + consecutive-error cap
-      pollStartRef.current = Date.now();
-      lastProgressRef.current = null;
-      consecutiveErrorsRef.current = 0;
-      pollingIntervalRef.current = setInterval(() => {
-        pollProcessingStatus(sid);
-      }, POLL_INTERVAL_MS);
-
-      // Also poll immediately
-      pollProcessingStatus(sid);
+      navigate(`/processing/${sid}`);
     } catch (error) {
       toast.error(error.message || 'Processing failed');
       setProcessing(false);
@@ -235,7 +142,6 @@ const EnhancedFileUpload = () => {
 
   const clearFiles = () => {
     setStaged({ pdf: null, excel: null });
-    setUploadedFiles([]);
     setSessionId(null);
   };
 
@@ -269,77 +175,6 @@ const EnhancedFileUpload = () => {
 
   return (
     <>
-      {/* Processing Overlay */}
-      {processing && (
-        <div className="fixed inset-0 bg-white/98 backdrop-blur flex items-center justify-center z-50 p-4">
-          <div className="bg-white border border-gray-300 rounded-lg p-10 shadow-lg flex flex-col items-center space-y-5 max-w-md w-full">
-            {processingError ? (
-              <>
-                <div className="inline-flex items-center justify-center w-12 h-12 bg-error-100 rounded-lg">
-                  <AlertTriangle className="h-6 w-6 text-error-600" />
-                </div>
-                <div className="text-center space-y-3 w-full">
-                  <p className="text-lg font-semibold text-gray-900">Processing Failed</p>
-                  <p className="text-sm text-gray-700">{processingError}</p>
-                  <Button
-                    className="mt-2"
-                    onClick={() => {
-                      setProcessing(false);
-                      setProcessingError(null);
-                      setProcessingStatus(null);
-                    }}
-                  >
-                    Dismiss
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Spinner size="xl" />
-                <div className="text-center space-y-3 w-full">
-                  <p className="text-lg font-semibold text-gray-900">Processing Documents</p>
-                  {processingStatus?.progress ? (
-                    <div className="space-y-2">
-                      <p className="text-sm text-gray-700 font-medium">
-                        {processingStatus.progress.message || 'Processing...'}
-                      </p>
-                      {processingStatus.progress.total_pages > 0 && (
-                        <div className="space-y-1">
-                          <div className="flex justify-between text-xs text-gray-600">
-                            <span>PDF Pages</span>
-                            <span>{processingStatus.progress.pages_completed || 0}/{processingStatus.progress.total_pages}</span>
-                          </div>
-                          <div className="w-full bg-gray-200 rounded-full h-2">
-                            <div
-                              className="bg-brand-600 h-2 rounded-full transition-all duration-300"
-                              style={{
-                                width: `${((processingStatus.progress.pages_completed || 0) / processingStatus.progress.total_pages) * 100}%`
-                              }}
-                            ></div>
-                          </div>
-                        </div>
-                      )}
-                      {processingStatus.progress.pdf_values_extracted > 0 && (
-                        <p className="text-xs text-gray-600">
-                          {processingStatus.progress.pdf_values_extracted} PDF values extracted
-                        </p>
-                      )}
-                      {processingStatus.progress.excel_embeddings_created > 0 && (
-                        <p className="text-xs text-gray-600">
-                          {processingStatus.progress.excel_embeddings_created}/{processingStatus.progress.total_excel_cells} Excel embeddings created
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-gray-600">Initializing processing...</p>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="min-h-screen bg-gray-50">
         <div className="max-w-4xl mx-auto px-4 py-8 sm:py-12">
           {/* Heading */}

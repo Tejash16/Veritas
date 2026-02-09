@@ -194,6 +194,24 @@ def test_start_direct_audit_requires_values(client, demo_token, tiny_pdf_bytes, 
     assert response.status_code == 400
 
 
+def test_start_direct_audit_conflicts_while_audit_active(
+    client, demo_token, tiny_pdf_bytes, tiny_xlsx_bytes
+):
+    """One audit at a time per process: while the first audit job is still
+    queued (no worker under pytest), a second start is a 409."""
+    sid = _upload(client, demo_token, tiny_pdf_bytes, tiny_xlsx_bytes)
+    _seed_session_result(sid, {"validated": {
+        "pdf_values": [{"id": "v1", "value": "1234"}],
+        "excel_values": {"count": 1, "values": []},
+    }})
+
+    first = client.post(f"/api/validation/start-direct-audit/{sid}", headers=_auth(demo_token))
+    assert first.status_code == 202, first.text
+
+    second = client.post(f"/api/validation/start-direct-audit/{sid}", headers=_auth(demo_token))
+    assert second.status_code == 409
+
+
 # ---- Preview endpoint -----------------------------------------------------------
 
 def _write_preview(session_id, tiny_pdf_bytes, tmp_path):

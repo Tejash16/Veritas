@@ -14,14 +14,6 @@ import InteractiveDocumentViewer from './InteractiveDocumentViewer';
 import PdfValuesPanel from './PdfValuesPanel';
 import DirectAuditPanel from './DirectAuditPanel';
 
-// Polling bounds: give up after ~10 minutes or 5 consecutive failed polls
-// Give up after 5 consecutive failed polls, or when the worker reports no
-// progress change for 10 minutes (AI calls are quota-paced server-side, so
-// total time is unbounded — only a stall means failure).
-const AUDIT_POLL_INTERVAL_MS = 10000;
-const AUDIT_POLL_STALL_MS = 10 * 60 * 1000;
-const MAX_CONSECUTIVE_ERRORS = 5;
-
 const ComprehensiveValidation = () => {
   const { sessionId } = useParams();
   const navigate = useNavigate();
@@ -33,14 +25,6 @@ const ComprehensiveValidation = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [startingAudit, setStartingAudit] = useState(false);
-
-  // Polling state
-  const [auditStatus, setAuditStatus] = useState(null);
-  const [auditError, setAuditError] = useState(null);
-  const pollingIntervalRef = useRef(null);
-  const auditPollStartRef = useRef(null);
-  const lastAuditProgressRef = useRef(null);
-  const auditErrorsRef = useRef(0);
 
   // Preview pages: fetched as blobs (authed), cached as object URLs per page
   const pageUrlCacheRef = useRef(new Map()); // page number (1-based) -> object URL
@@ -129,13 +113,10 @@ const ComprehensiveValidation = () => {
     drawValueOverlays();
   }, [zoom, selectedValueId, hoveredValueId, showBoundingBoxes, validationMode]);
 
-  // Cleanup polling + object URLs on unmount
+  // Cleanup object URLs on unmount
   useEffect(() => {
     const cache = pageUrlCacheRef.current;
     return () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-      }
       cache.forEach((url) => URL.revokeObjectURL(url));
       cache.clear();
     };
@@ -384,72 +365,6 @@ const ComprehensiveValidation = () => {
     setHoveredValueId(hoveredValue?.id || null);
   };
 
-  const stopAuditPolling = () => {
-    if (pollingIntervalRef.current) {
-      clearInterval(pollingIntervalRef.current);
-      pollingIntervalRef.current = null;
-    }
-  };
-
-  // Terminal failure: stop polling, keep the overlay up in its error state
-  const failAudit = (message) => {
-    stopAuditPolling();
-    setAuditError(message);
-  };
-
-  // Status endpoint returns only {status, progress, error}; full results come
-  // from getAuditResults once the audit has completed.
-  const pollAuditStatus = async (auditSessionId) => {
-    try {
-      const statusResponse = await apiService.getAuditStatus(auditSessionId);
-      auditErrorsRef.current = 0;
-      setAuditStatus(statusResponse);
-
-      // Any change in reported progress resets the stall clock
-      const progressKey = JSON.stringify(statusResponse.progress ?? null);
-      if (progressKey !== lastAuditProgressRef.current) {
-        lastAuditProgressRef.current = progressKey;
-        auditPollStartRef.current = Date.now();
-      }
-
-      // Check if audit is completed
-      if (statusResponse.status === 'completed') {
-        stopAuditPolling();
-
-        try {
-          const results = await apiService.getAuditResults(auditSessionId);
-          navigate(`/audit/${auditSessionId}`, {
-            state: {
-              auditResults: results.audit_results,
-              auditSessionId: auditSessionId,
-              sessionId: sessionId,
-              approach: 'comprehensive_direct_validation'
-            }
-          });
-          setStartingAudit(false);
-          toast.success('Audit completed successfully!');
-        } catch (error) {
-          console.error('Failed to fetch audit results:', error);
-          failAudit('Audit completed but the results could not be loaded. Please try again.');
-        }
-      } else if (statusResponse.status === 'failed') {
-        failAudit(statusResponse.error || 'Audit processing failed');
-        toast.error(statusResponse.error || 'Audit processing failed');
-      } else if (Date.now() - auditPollStartRef.current > AUDIT_POLL_STALL_MS) {
-        failAudit('Audit stalled — no progress from the server for 10 minutes. Please try again later.');
-      }
-    } catch (error) {
-      console.error('Polling error:', error);
-      auditErrorsRef.current += 1;
-      if (
-        auditErrorsRef.current >= MAX_CONSECUTIVE_ERRORS ||
-        Date.now() - auditPollStartRef.current > AUDIT_POLL_STALL_MS
-      ) {
-        failAudit('Lost connection to the server during the audit. Please try again.');
-      }
-    }
-  };
-
   const startDirectAudit = async () => {
     if (pdfValues.length === 0) {
       toast.error('Need both PDF and Excel values to start audit');
@@ -457,29 +372,20 @@ const ComprehensiveValidation = () => {
     }
 
     setStartingAudit(true);
-    setAuditStatus(null);
-    setAuditError(null);
 
     try {
-      // Queue the audit (202 — the worker picks up the job)
-      const auditResponse = await apiService.startDirectAudit(sessionId);
-
-      const newAuditSessionId = auditResponse.audit_session_id;
-
+      // Queue the audit (202 — the worker picks up the job), then hand off
+      // to the resumable progress page for this process.
+      await apiService.startDirectAudit(sessionId);
       toast.success('Audit started! Processing in progress...');
-
-      // Start polling, bounded by stall detection + consecutive-error cap
-      auditPollStartRef.current = Date.now();
-      lastAuditProgressRef.current = null;
-      auditErrorsRef.current = 0;
-      pollingIntervalRef.current = setInterval(() => {
-        pollAuditStatus(newAuditSessionId);
-      }, AUDIT_POLL_INTERVAL_MS);
-
-      // Poll immediately once
-      pollAuditStatus(newAuditSessionId);
-
+      navigate(`/processing/${sessionId}`);
     } catch (error) {
+      if (error.status === 409) {
+        // Already running — the progress page shows the live matching bar
+        toast('An audit is already running for this session');
+        navigate(`/processing/${sessionId}`);
+        return;
+      }
       console.error('[Comprehensive Audit] Direct audit failed:', error);
       toast.error('Failed to start audit: ' + error.message);
       setStartingAudit(false);
@@ -559,65 +465,6 @@ const ComprehensiveValidation = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="w-full px-4 sm:px-6 lg:px-8 pt-8 pb-2 ">
-        {/* Full-screen loading overlay with progress */}
-        {startingAudit && (
-          <div className="fixed inset-0 bg-gray-50/98 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-white border border-gray-200 rounded-lg p-12 shadow-lg flex flex-col items-center space-y-6 max-w-md w-full">
-              {auditError ? (
-                <>
-                  <div className="inline-flex items-center justify-center w-12 h-12 bg-error-100 rounded-lg">
-                    <AlertTriangle className="h-6 w-6 text-error-600" />
-                  </div>
-                  <div className="text-center space-y-3">
-                    <p className="text-lg font-semibold text-gray-900">Audit Failed</p>
-                    <p className="text-sm text-gray-700">{auditError}</p>
-                    <button
-                      onClick={() => {
-                        setStartingAudit(false);
-                        setAuditError(null);
-                        setAuditStatus(null);
-                      }}
-                      className="mt-2 px-6 py-2.5 border border-transparent rounded-md text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors duration-150"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <Spinner size="xl" />
-                  <div className="text-center space-y-3">
-                    <p className="text-lg font-semibold text-gray-900">Running Validation Audit</p>
-
-                    {auditStatus?.progress?.total_batches > 0 ? (
-                      <>
-                        <div className="w-full bg-gray-200 rounded-full h-2.5 my-4">
-                          <div
-                            className="bg-brand-600 h-2.5 rounded-full transition-all duration-300"
-                            style={{ width: `${(Math.max(0, (auditStatus.progress.current_batch || 0) - 1) / auditStatus.progress.total_batches) * 100}%` }}
-                          ></div>
-                        </div>
-                        <p className="text-sm font-medium text-gray-700">
-                          Batch {auditStatus.progress.current_batch || 0} of {auditStatus.progress.total_batches}
-                        </p>
-                        {auditStatus.progress.message && (
-                          <p className="text-sm text-gray-600 leading-relaxed">
-                            {auditStatus.progress.message}
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="text-sm text-gray-600 leading-relaxed">
-                        Initializing audit process. This may take a moment...
-                      </p>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
         {/* Page Header */}
         <PageHeader
           icon={FileText}

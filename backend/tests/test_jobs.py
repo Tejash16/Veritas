@@ -257,6 +257,86 @@ def test_run_job_unknown_type_fails_cleanly(client):
     assert _session_row(session_id)["status"] == "failed"
 
 
+# ---- Cancellation (delete-anytime) ------------------------------------------
+
+def _delete_session_row(session_id):
+    from app.db.models import AuditSession
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        db.query(AuditSession).filter(AuditSession.id == session_id).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_job_alive(client):
+    _drain_queue()
+    from app.worker import queue
+
+    session_id, job_id = _make_session_and_job()
+    assert queue.job_alive(job_id) is True
+
+    # Deleting the session cascades the job row away — the cancellation signal
+    _delete_session_row(session_id)
+    assert queue.job_alive(job_id) is False
+
+
+def test_run_job_cancelled_cleans_recreated_files(client, monkeypatch):
+    _drain_queue()
+    from app.services.storage import session_dir
+    from app.worker import queue
+    from app.worker.handlers import HANDLERS
+    from app.worker.main import run_job
+    from app.worker.queue import JobCancelled
+
+    session_id, job_id = _make_session_and_job()
+    claimed = queue.claim_one("test:cancel")
+
+    async def cancelled_handler(job):
+        # Mid-run delete: rows cascade away, then the handler re-writes files
+        # (previews/tiles do exactly this in real life) before noticing.
+        _delete_session_row(job.session_id)
+        out = session_dir(job.session_id)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "orphan.png").write_bytes(b"x")
+        raise JobCancelled(job.session_id)
+
+    monkeypatch.setitem(HANDLERS, "process_comprehensive", cancelled_handler)
+    asyncio.run(run_job(claimed))
+
+    # No rows recreated, and the recreated directory was swept
+    assert queue.job_alive(job_id) is False
+    assert not session_dir(session_id).exists()
+
+
+def test_run_job_generic_error_after_delete_is_cancellation(client, monkeypatch):
+    _drain_queue()
+    from app.services.storage import session_dir
+    from app.worker import queue
+    from app.worker.handlers import HANDLERS
+    from app.worker.main import run_job
+
+    session_id, job_id = _make_session_and_job()
+    claimed = queue.claim_one("test:cancel2")
+
+    async def stale_handler(job):
+        # The delete lands between cancellation checks; the handler blows up
+        # on the missing rows with an ordinary exception instead.
+        _delete_session_row(job.session_id)
+        out = session_dir(job.session_id)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "orphan.png").write_bytes(b"x")
+        raise RuntimeError("expected to update 1 row(s); 0 were matched")
+
+    monkeypatch.setitem(HANDLERS, "process_comprehensive", stale_handler)
+    asyncio.run(run_job(claimed))
+
+    assert queue.job_alive(job_id) is False
+    assert not session_dir(session_id).exists()
+
+
 # ---- Preview rendering ------------------------------------------------------
 
 def test_render_previews(tmp_path, tiny_pdf_bytes):

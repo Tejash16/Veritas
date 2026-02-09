@@ -11,6 +11,8 @@ from PIL import Image
 from app.core.config import get_settings
 from app.services.ai.client import generate_structured
 from app.services.ai.schemas import PageExtraction
+from app.services.session_progress import update_session_progress
+from app.worker.queue import JobAborted, JobCancelled
 
 logger = structlog.get_logger()
 
@@ -33,14 +35,22 @@ class PdfAnalysisService:
     async def extract_comprehensive_pdf_data(
         self,
         pdf_path: str,
-        db_session=None,
-        session_id: str = None
+        session_id: str = None,
+        cancel_check=None,
     ) -> Dict[str, Any]:
         """
         Comprehensive PDF extraction using Gemini with bounding boxes.
-        Updates processing status in database if db_session and session_id are provided.
+        Updates processing status in database if session_id is provided;
+        cancel_check (if given) is called between units of work and raises
+        to abort the extraction.
         """
         logger.info(f"Starting comprehensive PDF extraction: {pdf_path}")
+
+        def write_progress(patch: dict, progress_value: int) -> None:
+            if session_id is None:
+                return
+            if not update_session_progress(session_id, patch, progress_value=progress_value):
+                raise JobCancelled(session_id)
 
         try:
             doc = fitz.open(pdf_path)
@@ -50,48 +60,31 @@ class PdfAnalysisService:
             # Thread lock for safe list operations
             page_analyses_lock = threading.Lock()
 
-            # Update total pages if db session provided
-            if db_session and session_id:
-                from app.db.models import AuditSession, merge_result
-                session = db_session.query(AuditSession).filter(
-                    AuditSession.id == session_id
-                ).first()
-                if session:
-                    session.progress = 0
-                    merge_result(session, {"progress": {
-                        "total_pages": total_pages,
-                        "pages_completed": 0,
-                        "message": f"Extracting PDF data (0/{total_pages} pages)",
-                    }})
-                    db_session.commit()
-                    logger.info(f"✓ Initial status committed: {total_pages} pages to process")
+            write_progress({
+                "total_pages": total_pages,
+                "pages_completed": 0,
+                "message": f"Extracting PDF data (0/{total_pages} pages)",
+            }, progress_value=0)
 
             # Process pages with immediate progress updates. Failures propagate —
             # gather collects them and the retry pass below gets a second shot.
             async def process_page_with_progress(page, page_num):
                 """Process a single page and update database immediately"""
+                if cancel_check:
+                    cancel_check()
                 page_data = await self._extract_page_with_coordinates(page, page_num)
 
                 # Use lock to safely modify shared list and database
                 with page_analyses_lock:
                     page_analyses.append(page_data)
 
-                    if db_session and session_id:
-                        from app.db.models import AuditSession, merge_result
-                        session = db_session.query(AuditSession).filter(
-                            AuditSession.id == session_id
-                        ).first()
-                        if session:
-                            # pages_completed is monotonically increasing
-                            total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
-                            session.progress = len(page_analyses)
-                            merge_result(session, {"progress": {
-                                "pages_completed": len(page_analyses),
-                                "pdf_values_extracted": total_values,
-                                "message": f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)",
-                            }})
-                            db_session.commit()
-                            logger.info(f"✓ Progress committed: {len(page_analyses)}/{total_pages} pages, {total_values} values")
+                    # pages_completed is monotonically increasing
+                    total_values = sum(len(p.get('extracted_values', [])) for p in page_analyses)
+                    write_progress({
+                        "pages_completed": len(page_analyses),
+                        "pdf_values_extracted": total_values,
+                        "message": f"Extracting PDF data ({len(page_analyses)}/{total_pages} pages, {total_values} values found)",
+                    }, progress_value=len(page_analyses))
 
                 return page_data
 
@@ -103,6 +96,12 @@ class PdfAnalysisService:
 
             # Execute all pages in parallel
             page_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Cooperative aborts are not page failures — surface them instead
+            # of burning retries on a job that is being cancelled.
+            for r in page_results:
+                if isinstance(r, JobAborted):
+                    raise r
 
             # Sequential bounded retry for failed pages — each attempt already
             # carries a full minute-spanning tenacity budget of its own.
@@ -118,6 +117,8 @@ class PdfAnalysisService:
                     logger.warning(f"Retrying page {page_num} after failure: {exc}")
                     try:
                         await process_page_with_progress(doc[page_num - 1], page_num)
+                    except JobAborted:
+                        raise
                     except Exception as e:
                         still_failed.append((page_num, e))
                 failed = still_failed
@@ -137,25 +138,18 @@ class PdfAnalysisService:
             comprehensive_data = self._synthesize_document_analysis(page_analyses, total_pages)
 
             # Final status update
-            if db_session and session_id:
-                from app.db.models import AuditSession, merge_result
-                session = db_session.query(AuditSession).filter(
-                    AuditSession.id == session_id
-                ).first()
-                if session:
-                    total_values = len(comprehensive_data.get('all_extracted_values', []))
-                    session.progress = total_pages
-                    merge_result(session, {"progress": {
-                        "pages_completed": total_pages,  # All pages processed
-                        "pdf_values_extracted": total_values,
-                        "message": f"PDF extraction complete ({total_pages} pages, {total_values} values)",
-                    }})
-                    db_session.commit()
-                    logger.info(f"✓ Final status committed: {total_values} values extracted")
+            total_values = len(comprehensive_data.get('all_extracted_values', []))
+            write_progress({
+                "pages_completed": total_pages,  # All pages processed
+                "pdf_values_extracted": total_values,
+                "message": f"PDF extraction complete ({total_pages} pages, {total_values} values)",
+            }, progress_value=total_pages)
 
-            logger.info(f"PDF extraction completed: {len(comprehensive_data.get('all_extracted_values', []))} values found")
+            logger.info(f"PDF extraction completed: {total_values} values found")
             return comprehensive_data
 
+        except JobAborted:
+            raise
         except Exception as e:
             logger.error(f"PDF extraction failed: {e}")
             raise

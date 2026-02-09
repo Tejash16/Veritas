@@ -78,6 +78,11 @@ def enforce_retention(db: Session, user_id: str) -> list[str]:
     """Delete this user's validation sessions beyond the newest RETAIN_SESSIONS_PER_USER.
 
     Returns the ids of the sessions actually deleted.
+
+    Intentional asymmetry with DELETE /api/sessions/{id}: a user-initiated
+    delete cancels in-flight jobs (the worker notices its job row is gone),
+    but auto-retention never kills running work — active sessions are skipped
+    and reconsidered on the next upload.
     """
     excess = (
         db.query(AuditSession.id)

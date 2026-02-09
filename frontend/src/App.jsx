@@ -9,6 +9,7 @@ import Spinner from './components/ui/Spinner.jsx';
 import AppToaster from './components/ui/AppToaster.jsx';
 import InteractiveValidation from './components/Validation/InteractiveValidation.jsx';
 import EnhancedFileUpload from './components/Upload/EnhancedFileUpload.jsx';
+import ProcessingPage from './components/Processing/ProcessingPage.jsx';
 import ChangePasswordPage from './components/Auth/ChangePasswordPage.jsx';
 import AdminUsersPage from './components/Admin/AdminUsersPage.jsx';
 import HistoryPage from './components/History/HistoryPage.jsx';
@@ -162,6 +163,7 @@ function App() {
                   <Route path="/" element={<Navigate to="/upload" replace />} />
                   <Route path="/upload" element={<EnhancedFileUpload />} />
                   <Route path="/history" element={<HistoryPage />} />
+                  <Route path="/processing/:sessionId" element={<ProcessingPage />} />
                   <Route path="/validation/:sessionId" element={<InteractiveValidation />} />
                   <Route path="/audit/:sessionId" element={<AuditDashboard />} />
                   <Route

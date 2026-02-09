@@ -80,15 +80,20 @@ def embed_texts(
     texts: list[str],
     task_type: str,
     progress_callback=None,
+    cancel_check=None,
 ) -> list[np.ndarray]:
     """Embed texts in EMBED_BATCH_SIZE batches; returns L2-normalized vectors.
 
     task_type: "RETRIEVAL_DOCUMENT" for stored chunks, "RETRIEVAL_QUERY" for
-    audit queries.
+    audit queries. cancel_check (if given) runs before each batch — the
+    longest quota-paced loop in the worker, so this is where a cancelled job
+    stops burning quota.
     """
     batch_size = max(1, get_settings().EMBED_BATCH_SIZE)
     vectors: list[np.ndarray] = []
     for start in range(0, len(texts), batch_size):
+        if cancel_check:
+            cancel_check()
         batch = texts[start:start + batch_size]
         vectors.extend(_embed_batch_once(batch, task_type))
         if progress_callback:
