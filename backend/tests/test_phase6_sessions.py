@@ -105,7 +105,7 @@ def _add_embedding(session_id):
         db.close()
 
 
-def _add_direct_audit_child(parent_id, user_id, result=None, status="completed"):
+def _add_direct_audit_child(parent_id, user_id, result=None, status="completed", error=None):
     from app.db.models import AuditSession
 
     db = _db()
@@ -115,11 +115,29 @@ def _add_direct_audit_child(parent_id, user_id, result=None, status="completed")
             parent_id=parent_id,
             kind="direct_audit",
             status=status,
+            error=error,
             result=result or {},
         )
         db.add(child)
         db.commit()
         return child.id
+    finally:
+        db.close()
+
+
+def _set_session(session_id, status=None, error=None, progress=None):
+    from app.db.models import AuditSession, merge_result
+
+    db = _db()
+    try:
+        session = db.query(AuditSession).filter(AuditSession.id == session_id).first()
+        if status is not None:
+            session.status = status
+        if error is not None:
+            session.error = error
+        if progress is not None:
+            merge_result(session, {"progress": progress})
+        db.commit()
     finally:
         db.close()
 
@@ -222,13 +240,14 @@ def test_retention_skips_sessions_with_active_jobs(client, tiny_pdf_bytes, tiny_
 
 # ---- History list contents -----------------------------------------------------
 
-def test_list_includes_audit_children_with_parent_files_and_findings(
+def test_list_unifies_audit_children_into_parent_row(
     client, tiny_pdf_bytes, tiny_xlsx_bytes
 ):
     user_id = _seed_user("history_list")
     token = _login(client, "history_list")
 
     parent = _upload(client, token, tiny_pdf_bytes, tiny_xlsx_bytes)
+    _set_session(parent, status="completed")
     child = _add_direct_audit_child(parent, user_id, result={
         "audit_results": {
             "summary": {"total": 5, "matched": 3, "mismatched": 1, "unverifiable": 1},
@@ -239,16 +258,85 @@ def test_list_includes_audit_children_with_parent_files_and_findings(
 
     response = client.get("/api/sessions", headers=_auth(token))
     assert response.status_code == 200
-    rows = {row["session_id"]: row for row in response.json()}
+    rows = response.json()
 
-    assert rows[child]["kind"] == "direct_audit"
-    assert rows[child]["parent_id"] == parent
-    assert rows[child]["filenames"] == ["report.pdf", "data.xlsx"]  # borrowed from parent
-    assert rows[child]["findings_count"] == 2  # total - matched
-    assert rows[parent]["findings_count"] is None
+    # One row per process: the audit child never appears on its own
+    assert [row["session_id"] for row in rows] == [parent]
+    row = rows[0]
+    assert row["kind"] == "validation"
+    assert row["phase"] == "completed"
+    assert row["latest_audit_id"] == child
+    assert row["filenames"] == ["report.pdf", "data.xlsx"]
+    assert row["findings_count"] == 2  # total - matched, from the audit child
+    assert row["error"] is None
 
     # Slim list: the ~100 KB detailed_results blob must not ship
     assert len(response.content) < 4096
+
+
+@pytest.mark.parametrize("parent_status,child_status,phase,failed_phase", [
+    ("uploaded", None, "uploaded", None),
+    ("queued", None, "extracting", None),
+    ("processing", None, "extracting", None),
+    ("failed", None, "failed", "extraction"),
+    ("completed", None, "extraction_complete", None),
+    ("completed", "queued", "matching", None),
+    ("completed", "processing", "matching", None),
+    ("completed", "uploaded", "matching", None),
+    ("completed", "completed", "completed", None),
+    ("completed", "failed", "failed", "matching"),
+    # children are ignored while the parent is non-terminal (defensive)
+    ("processing", "completed", "extracting", None),
+    ("failed", "completed", "failed", "extraction"),
+])
+def test_derive_phase_matrix(parent_status, child_status, phase, failed_phase):
+    from app.routers.sessions import _derive_phase
+
+    assert _derive_phase(parent_status, child_status) == (phase, failed_phase)
+
+
+def test_list_matching_progress_merge_and_failed_error(
+    client, tiny_pdf_bytes, tiny_xlsx_bytes
+):
+    user_id = _seed_user("history_phases")
+    token = _login(client, "history_phases")
+
+    parent = _upload(client, token, tiny_pdf_bytes, tiny_xlsx_bytes)
+    _set_session(parent, status="completed", progress={
+        "total_pages": 3, "pages_completed": 3, "pdf_values_extracted": 12,
+        "message": "Processing completed successfully",
+    })
+    child = _add_direct_audit_child(parent, user_id, status="processing", result={
+        "progress": {"current_batch": 2, "total_batches": 5,
+                     "message": "Processing batch 2 of 5"},
+    })
+
+    row = client.get("/api/sessions", headers=_auth(token)).json()[0]
+    assert row["phase"] == "matching"
+    assert row["latest_audit_id"] == child
+    detail = row["progress_detail"]
+    # Parent extraction keys and the child's batch counters, merged flat;
+    # the message follows the live (matching) half.
+    assert detail["total_pages"] == 3
+    assert detail["pdf_values_extracted"] == 12
+    assert detail["current_batch"] == 2
+    assert detail["total_batches"] == 5
+    assert detail["message"] == "Processing batch 2 of 5"
+
+    # The audit fails: the row turns failed/matching and carries the error
+    _set_session(child, status="failed", error="audit boom")
+    row = client.get("/api/sessions", headers=_auth(token)).json()[0]
+    assert row["phase"] == "failed"
+    assert row["failed_phase"] == "matching"
+    assert row["error"] == "audit boom"
+
+    # Detail endpoint mirrors the enrichment, and an audit child's id
+    # resolves to its parent's process row
+    body = client.get(f"/api/sessions/{parent}", headers=_auth(token)).json()
+    assert body["phase"] == "failed"
+    assert body["error"] == "audit boom"
+    via_child = client.get(f"/api/sessions/{child}", headers=_auth(token)).json()
+    assert via_child["session_id"] == parent
 
 
 def test_session_detail_and_ownership(client, demo_token, tiny_pdf_bytes, tiny_xlsx_bytes):
@@ -263,6 +351,8 @@ def test_session_detail_and_ownership(client, demo_token, tiny_pdf_bytes, tiny_x
     assert body["kind"] == "validation"
     assert body["filenames"] == ["report.pdf", "data.xlsx"]
     assert body["error"] is None
+    assert body["phase"] == "uploaded"
+    assert body["latest_audit_id"] is None
 
     # Not-owned, malformed and unknown ids are indistinguishable 404s
     assert client.get(f"/api/sessions/{sid}", headers=_auth(demo_token)).status_code == 404
@@ -300,25 +390,27 @@ def test_delete_session(client, demo_token, tiny_pdf_bytes, tiny_xlsx_bytes):
 
 
 @pytest.mark.parametrize("job_on_child", [False, True])
-def test_delete_conflicts_while_job_active(
+def test_delete_cancels_active_jobs(
     client, tiny_pdf_bytes, tiny_xlsx_bytes, job_on_child
 ):
-    from app.db.models import AuditSession
+    """Delete works mid-process: the rows (and their queued/running jobs) go
+    immediately; the worker notices the vanished job row and stops."""
+    from app.db.models import AuditSession, Job
 
-    username = f"history_conflict_{int(job_on_child)}"
+    username = f"history_cancel_{int(job_on_child)}"
     user_id = _seed_user(username)
     token = _login(client, username)
 
     sid = _upload(client, token, tiny_pdf_bytes, tiny_xlsx_bytes)
+    session_ids = [sid]
     if job_on_child:
         child = _add_direct_audit_child(sid, user_id, status="processing")
-        job_id = _add_job(child, "running")
+        session_ids.append(child)
+        _add_job(child, "running")
     else:
-        job_id = _add_job(sid, "running")
+        _add_job(sid, "running")
 
-    assert client.delete(f"/api/sessions/{sid}", headers=_auth(token)).status_code == 409
-    assert _count(AuditSession, id=sid) == 1
-
-    _set_job_status(job_id, "succeeded")
     assert client.delete(f"/api/sessions/{sid}", headers=_auth(token)).status_code == 200
-    assert _count(AuditSession, id=sid) == 0
+    assert _count(AuditSession, id=session_ids) == 0
+    assert _count(Job, session_id=session_ids) == 0  # cascaded with the rows
+    assert not _session_dir(sid).exists()
