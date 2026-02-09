@@ -22,8 +22,8 @@ validation, audit, sessions, files, excel, meta) · `schemas/` (pydantic) ·
 Schema lives in `backend/alembic/versions/` (0001–0004).
 
 Frontend (`frontend/src/`): `components/` (ui/ kit, Validation/, Dashboard/, Upload/,
-History/, Admin/, Auth/, Common/, Viewer/) · `services/api.js` · `hooks/` · `utils/` ·
-`config/branding.js` · `theme/chartColors.js`.
+Processing/, History/, Admin/, Auth/, Common/, Viewer/) · `services/api.js` · `hooks/` ·
+`utils/` · `config/branding.js` · `theme/chartColors.js`.
 
 ## Run it
 
@@ -41,11 +41,18 @@ History/, Admin/, Auth/, Common/, Viewer/) · `services/api.js` · `hooks/` · `
 ## Key invariants
 
 - AI calls happen only inside worker jobs — never in request handlers.
+- PDF extraction and Excel embedding run as concurrent branches of one job (separate Vertex
+  quota buckets); all worker progress writes go through the row-locked
+  `services/session_progress.update_session_progress`, never a shared ORM session.
 - Embeddings are per-session rows in pgvector; there is no global index. Retrieval always
   filters by `session_id`.
 - Excel tiles are fixed 100×50, precomputed during processing into `tiles/` per session.
+- History is one row per process: `GET /api/sessions` returns validation rows enriched with
+  a derived `phase` from the latest `direct_audit` child; audit runs never list separately.
 - Retention keeps the newest 10 sessions per user; deletion is files-first, then the row
-  (FK cascade removes documents/embeddings/jobs).
+  (FK cascade removes documents/embeddings/jobs). User-initiated delete works mid-process:
+  the worker treats a vanished job row as cancellation (`JobCancelled`) and re-removes any
+  files it wrote after the rmtree; auto-retention still skips sessions with active jobs.
 - Alembic owns the schema — never `create_all`, never hand-rolled migrations.
 - No secrets in the repo: config comes from env / `.env` files; `secrets/` is gitignored.
 
